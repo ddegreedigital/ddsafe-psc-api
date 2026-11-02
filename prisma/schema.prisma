@@ -1,0 +1,2443 @@
+// DDSafe Prisma Schema
+// Shared Database Integration between DDSafe Hub and DDSafe PSC Platform
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ==========================================
+// 1. HUB ENUMS (FROM HUB SCHEMA)
+// ==========================================
+
+enum GuardRole {
+  GUARD
+  SUPER_GUARD
+}
+
+enum Role {
+  SUPER_ADMIN
+  ADMIN
+  RESIDENT
+  SUPER_GUARD
+  GUARD
+}
+
+enum EmailChangeSubjectType {
+  RESIDENT
+  GUARD
+}
+
+enum VisitorStatus {
+  PENDING
+  APPROVED
+  DENIED
+  CHECKED_IN
+  CHECKED_OUT
+  REVOKED
+  EXPIRED
+}
+
+enum ResidentStatus {
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+  ACTIVE
+}
+
+enum KycStatus {
+  NOT_SUBMITTED
+  PENDING
+  COMPLETED
+  REJECTED
+}
+
+enum GateAction {
+  CHECK_IN
+  CHECK_OUT
+  DENY
+}
+
+enum LogCategory {
+  VISITOR
+  STAFF
+  VEHICLE
+  SECURITY
+  WALLET
+  MAINTENANCE
+  COMMUNITY
+  SYSTEM
+}
+
+enum GateQueueStatus {
+  WAITING
+  APPROVED
+  DENIED
+  COMPLETED
+  PROCESSED
+}
+
+enum ShiftType {
+  DAY
+  NIGHT
+  STANDBY
+  REST
+}
+
+enum ShiftStatus {
+  SCHEDULED
+  ONGOING
+  COMPLETED
+  MISSED
+  CANCELLED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  LATE
+  ABSENT
+  HALF_DAY
+  OFF_DUTY
+}
+
+enum ShiftSwapReason {
+  PERSONAL_EMERGENCY
+  MEDICAL
+  FAMILY
+  FATIGUE
+  OTHER
+}
+
+enum ShiftSwapStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum GuardSOSCategory {
+  INTRUDER
+  PHYSICAL_CONFRONTATION
+  ARMED_THREAT
+  SUSPECT_FLEEING
+  PERSONAL_INJURY
+  CIVIL_DISTURBANCE
+}
+
+enum GuardSOSStatus {
+  ACTIVE
+  ACKNOWLEDGED
+  RESOLVED
+  CANCELLED
+}
+
+enum IncidentSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum IncidentStatus {
+  OPEN
+  UNDER_REVIEW
+  ESCALATED
+  ASSIGNED
+  IN_PROGRESS
+  RESOLVED
+  FALSE_ALARM
+  CLOSED
+  OVERDUE
+  BREACHED
+}
+
+enum IncidentCategory {
+  SECURITY
+  MAINTENANCE
+  ACCESS_CONTROL
+  COMMUNITY
+  DELIVERY
+  PARKING
+  FACILITY
+  EMERGENCY
+  OTHER
+}
+
+enum AlertStatus {
+  ACTIVE
+  RESOLVED
+}
+
+enum TicketPriority {
+  P1_CRITICAL
+  P2_URGENT
+  P3_ROUTINE
+}
+
+enum TicketStatus {
+  OPEN
+  ASSIGNED
+  IN_PROGRESS
+  RESOLVED
+  OVERDUE
+  BREACHED
+}
+
+enum AnnouncementCategory {
+  OFFICIAL
+  SECURITY
+  COMMUNITY
+  MAINTENANCE
+  FINANCE
+}
+
+enum AnnouncementAudience {
+  ALL
+  RESIDENTS
+  GUARDS
+  ADMINS
+}
+
+enum ChatRoomType {
+  BLOCK
+  STREET
+  BROADCAST
+  SECURITY
+  ADMIN_ONLY
+  INCIDENT
+}
+
+enum IncidentTimelineEvent {
+  SOS_TRIGGERED
+  GPS_ACTIVATED
+  LIVE_STREAM_STARTED
+  NOTIFICATIONS_SENT
+  ACKNOWLEDGED
+  ESCALATED
+  SILENCED
+  EMERGENCY_CONTACT_CALLED
+  EMERGENCY_MESSAGE_SENT
+  RESOLVED
+  FALSE_ALARM
+  CLOSED
+}
+
+enum EmergencyNotificationEvent {
+  SOS_TRIGGERED
+  ESCALATED
+  ALARM_TRIGGERED
+  INCIDENT_CLOSED
+}
+
+enum EmergencyContactType {
+  POLICE
+  FIRE_SERVICE
+  AMBULANCE
+  ESTATE_SECURITY
+  OTHER
+}
+
+enum EmergencyContactActionType {
+  CALL
+  SMS
+  SUPER_ADMIN_ESCALATION
+}
+
+enum PollAudience {
+  ALL_RESIDENTS
+  LEVY_CLEARED_ONLY
+}
+
+enum LevyStatus {
+  PENDING
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+}
+
+enum WalletTransactionType {
+  FUNDING
+  LEVY_PAYMENT
+  VEHICLE_REGISTRATION
+  HEAVY_VEHICLE_PASS
+  SHORTLET_REGISTRATION
+  BUSINESS_REGISTRATION
+  WITHDRAWAL
+  REFUND
+}
+
+enum WalletTransactionStatus {
+  PENDING
+  SUCCESS
+  FAILED
+}
+
+enum WithdrawalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  PAID
+}
+
+enum ResidentReviewAction {
+  APPROVE
+  REJECT
+}
+
+enum ResidentSelfOnboardingStatus {
+  PENDING
+  ACTIVATED
+  EXPIRED
+}
+
+enum ShortletStatus {
+  INACTIVE
+  PENDING
+  ACTIVE
+  SUSPENDED
+  EXPIRED
+}
+
+enum BookingStatus {
+  PENDING
+  ACTIVE
+  CHECKED_IN
+  COMPLETED
+  EXPIRED
+  CANCELLED
+}
+
+enum AccessType {
+  ENTRY
+  EXIT
+}
+
+enum VehicleStatus {
+  PENDING
+  ACTIVE
+  REJECTED
+  PAYMENT_FAILED
+  SUSPENDED
+}
+
+enum AccessDirection {
+  ENTRY
+  EXIT
+}
+
+enum GuardCredentialType {
+  QR
+  PASSCODE
+  PLATE
+  MANUAL
+}
+
+enum EstateAccessMode {
+  OPEN
+  CLOSED
+}
+
+enum VisitorItemCategory {
+  GOODS
+  FOOD
+  KITCHEN_UTENSILS
+  GADGETS
+  OTHER
+}
+
+enum ItemDiscrepancyStatus {
+  OPEN
+  RESOLVED
+}
+
+enum GuardAccessType {
+  RESIDENT
+  CO_RESIDENT
+  VISITOR
+  BUSINESS_HUB
+  SHORTLET
+  VEHICLE
+}
+
+enum HeavyVehicleRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum PaymentOption {
+  PAY_NOW
+  PAY_ON_ARRIVAL
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  FAILED
+}
+
+enum BusinessPaymentFrequency {
+  MONTHLY
+  ANNUAL
+}
+
+enum BusinessHubStatus {
+  ENABLED
+  DISABLED
+}
+
+enum BusinessCategory {
+  CHURCH
+  SCHOOL
+  RELIGIOUS_ORGANIZATION
+  OFFICE
+  SHOP
+  OTHER
+}
+
+enum BusinessRegistrationStatus {
+  DRAFT
+  PENDING_PAYMENT
+  ACTIVE
+  EXPIRED
+  SUSPENDED
+}
+
+enum BusinessPaymentStatus {
+  UNPAID
+  PAID
+  FAILED
+  EXPIRED
+}
+
+enum Weekday {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+enum ResidentAssociateCategory {
+  STAFF
+  CO_RESIDENT
+}
+
+enum ResidentAssociateApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum NinVerificationStatus {
+  NOT_SUBMITTED
+  VERIFIED
+  FAILED
+}
+
+enum AdminSosCategory {
+  SECURITY_EMERGENCY
+  POLICE_ASSISTANCE
+  FIRE_EMERGENCY
+  MEDICAL_EMERGENCY
+  ESTATE_WIDE_EMERGENCY
+  OTHER
+}
+
+enum FinanceRecordType {
+  INCOME
+  EXPENSE
+}
+
+enum LevyCategory {
+  ADMIN_LEVY
+  MONTHLY_RESIDENT_LEVY
+}
+
+enum SupportTicketStatus {
+  OPEN
+  RESOLVED
+  CANCELLED
+}
+
+enum SupportTicketCategory {
+  APP_ISSUE
+  BUG
+  ACCOUNT
+  PAYMENT
+  OTHER
+}
+
+enum SupportTicketTimelineEvent {
+  CREATED
+  RESOLVED
+  CANCELLED
+}
+
+// ==========================================
+// 2. PSC PLATFORM ENUMS
+// ==========================================
+
+enum PscRole {
+  PSC_SUPER_ADMIN
+  SUPREME_GUARD
+  PSC_ADMIN
+  PSC_BILLING_ADMIN
+}
+
+enum PscVerificationStatus {
+  PENDING_VERIFICATION
+  VERIFIED
+  REJECTED
+  SUSPENDED
+}
+
+enum PscEmploymentStatus {
+  ACTIVE
+  ON_LEAVE
+  SUSPENDED
+  TERMINATED
+}
+
+enum PscContractStatus {
+  DRAFT
+  PENDING_AUTHORIZATION
+  ACTIVE
+  EXPIRED
+  TERMINATED
+}
+
+enum PscSiteStatus {
+  DRAFT
+  AWAITING_AUTHORIZATION
+  ACTIVE
+  INACTIVE
+}
+
+enum PscGrantStatus {
+  ACTIVE
+  REVOKED
+  EXPIRED
+}
+
+enum PscGrantScope {
+  GUARDS
+  PATROL
+  INCIDENTS
+  SOS_LOCATION
+}
+
+enum PscShiftStatus {
+  SCHEDULED
+  ONGOING
+  COMPLETED
+  MISSED
+  CANCELLED
+  REPLACED
+}
+
+enum PscIncidentDispatchStatus {
+  REPORTED
+  DISPATCHED
+  RESOLVED
+  CANCELLED
+}
+
+enum PscInvoiceStatus {
+  DRAFT
+  ISSUED
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+// ==========================================
+// 3. HUB MODELS (SYSTEM OF RECORD)
+// ==========================================
+
+model Estate {
+  id                        String                     @id @default(uuid())
+  name                      String
+  address                   String
+  totalHouses               Int
+  createdAt                 DateTime                   @default(now())
+  settings                  Json?
+  residents                 Resident[]
+  residentSelfOnboardings   ResidentSelfOnboarding[]
+  apartmentTypes            ApartmentType[]
+  users                     User[]
+  visitors                  Visitor[]
+  activityLogs              ActivityLog[]
+  guards                    Guard[]
+  gateQueues                GateQueue[]
+  guardShifts               GuardShift[]
+  guardAccessLogs           GuardAccessLog[]
+  itemDiscrepancies         VisitorItemDiscrepancy[]
+  patrolCheckpoints         PatrolCheckpoint[]
+  patrolScans               PatrolScan[]
+  shiftSwapRequests         ShiftSwapRequest[]
+  guardSOSs                 GuardSOS[]
+  incidents                 Incident[]
+  guardPerformanceSnapshots GuardPerformanceSnapshot[]
+  guardLocations            GuardLocation[]
+  announcements             Announcement[]
+  chatRooms                 ChatRoom[]
+  polls                     Poll[]
+  committees                Committee[]
+  levies                    Levy[]
+  wallet                    Wallet?
+  estateSettings            EstateSettings?
+  shortletSettings          ShortletSettings?
+  streets                   EstateStreet[]
+  heavyVehicleCategories    HeavyVehicleCategory[]
+  businessHubSettings       BusinessHubSettings?
+  businessRegistrations     BusinessRegistration[]
+  partySettings             PartySettings?
+  partyInvitations          PartyInvitation[]
+  emergencyContacts         EmergencyContact[]
+  emergencyContactActions   EmergencyContactAction[]
+  estateFinanceRecords      EstateFinanceRecord[]
+  supportTickets            SupportTicket[]
+  guardTeams                GuardTeam[]
+  gates                     Gate[]
+
+  // PSC Platform Extension Relations
+  pscContracts              PscContract[]
+  pscSites                  PscSite[]
+  pscEstateGrants           PscEstateGrant[]
+  pscRosterShifts           PscRosterShift[]
+  pscDispatches             PscIncidentDispatch[]
+  pscAudits                 PscAudit[]
+  pscReports                PscReport[]
+  pscInvoices               PscInvoice[]
+  pscAccessAuditLogs        PscAccessAuditLog[]
+}
+
+model PartySettings {
+  id               String   @id @default(uuid())
+  estateId         String   @unique
+  allowedStartTime String   @default("08:00")
+  allowedEndTime   String   @default("23:00")
+  requiresPayment  Boolean  @default(false)
+  partyFee         Decimal  @default(0)
+  estate           Estate   @relation(fields: [estateId], references: [id], onDelete: Cascade)
+}
+
+model PartyInvitation {
+  id              String                @id @default(uuid())
+  estateId        String
+  residentId      String
+  eventDate       DateTime
+  startsAt        DateTime
+  endsAt          DateTime
+  expectedGuests  Int
+  admittedGuests  Int                   @default(0)
+  passcode        String                @unique
+  qrPayload       String                @unique
+  qr_code         String?
+  paymentRequired Boolean               @default(false)
+  paymentStatus   BusinessPaymentStatus @default(PAID)
+  createdAt       DateTime              @default(now())
+  estate          Estate                @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  resident        Resident              @relation(fields: [residentId], references: [id], onDelete: Cascade)
+  @@index([estateId, eventDate])
+}
+
+model User {
+  id                           String                       @id @default(uuid())
+  email                        String                       @unique
+  password                     String
+  role                         Role
+  first_login                  Boolean                      @default(true)
+  createdAt                    DateTime                     @default(now())
+  twoFactorEnabled             Boolean                      @default(false)
+  loginCodeHash                String?
+  estateId                     String
+  estate                       Estate                       @relation(fields: [estateId], references: [id])
+  resident                     Resident?
+  residentAssociate            ResidentAssociate?
+  gateLogs                     GateLog[]
+  guard                        Guard?
+  assignedIncidents            Incident[]                   @relation("AssignedIncidentUser")
+  announcements                Announcement[]
+  announcementComments         AnnouncementComment[]
+  announcementLikes            AnnouncementLike[]
+  chatMessages                 ChatMessage[]
+  polls                        Poll[]
+  pollVotes                    PollVote[]
+  committeeMembers             CommitteeMember[]
+  createdLevies                Levy[]
+  approvedWithdrawals          WithdrawalRequest[]          @relation("WithdrawalApprover")
+  approvedVehicles             Vehicle[]                    @relation("VehicleApprover")
+  approvedHeavyVehicles        HeavyVehiclePass[]           @relation("HeavyVehicleApprover")
+  shortletAccessLogs           ShortletAccessLog[]          @relation("ShortletAccessVerifier")
+  businessAccessLogs           BusinessAccessLog[]
+  incidentChatParticipants     IncidentChatParticipant[]
+  emergencyNotifications       EmergencyNotification[]
+  emergencyContactActions      EmergencyContactAction[]
+  incidentTimelineEntries      IncidentTimelineEntry[]
+  estateFinanceRecords         EstateFinanceRecord[]
+  passwordResetOtps            PasswordResetOtp[]
+  adminEmailChanges            AdminEmailChangeAudit[]
+  supportTickets               SupportTicket[]
+  createdSupportTickets        SupportTicket[]              @relation("SupportTicketCreator")
+  resolvedSupportTickets       SupportTicket[]              @relation("SupportTicketResolver")
+  resolvedItemDiscrepancies    VisitorItemDiscrepancy[]     @relation("ItemDiscrepancyResolver")
+  cancelledSupportTickets      SupportTicket[]              @relation("SupportTicketCanceller")
+  supportTicketTimelineEntries SupportTicketTimelineEntry[]
+  pushDevices                  PushDevice[]
+  authIdentity                 AuthIdentity?
+}
+
+model AuthIdentity {
+  id                String             @id @default(uuid())
+  email             String             @unique
+  password          String
+  first_login       Boolean            @default(true)
+  twoFactorEnabled  Boolean            @default(false)
+  loginCodeHash     String?
+  userId            String?            @unique
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  user              User?              @relation(fields: [userId], references: [id], onDelete: SetNull)
+  passwordResetOtps PasswordResetOtp[]
+  @@index([userId])
+}
+
+model PushDevice {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique
+  platform  String
+  enabled   Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, enabled])
+}
+
+model AdminEmailChangeAudit {
+  id          String                  @id @default(uuid())
+  adminId     String
+  adminEmail  String
+  subjectType EmailChangeSubjectType
+  residentId  String?
+  guardId     String?
+  oldEmail    String
+  newEmail    String
+  changedAt   DateTime                @default(now())
+  admin       User                    @relation(fields: [adminId], references: [id])
+  resident    Resident?               @relation(fields: [residentId], references: [id], onDelete: Cascade)
+  guard       Guard?                  @relation(fields: [guardId], references: [id], onDelete: Cascade)
+  @@index([residentId, changedAt])
+  @@index([guardId, changedAt])
+  @@index([adminId, changedAt])
+}
+
+model ResidentEmailChangeRequest {
+  id                     String    @id @default(uuid())
+  residentId             String    @unique
+  currentEmailOtpHash    String
+  currentEmailExpiresAt  DateTime
+  currentEmailSentAt     DateTime  @default(now())
+  currentEmailAttempts   Int       @default(0)
+  currentEmailVerifiedAt DateTime?
+  newEmail               String?
+  newEmailOtpHash        String?
+  newEmailExpiresAt      DateTime?
+  newEmailSentAt         DateTime?
+  newEmailAttempts       Int       @default(0)
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+  resident               Resident  @relation(fields: [residentId], references: [id], onDelete: Cascade)
+  @@index([currentEmailExpiresAt])
+  @@index([newEmailExpiresAt])
+}
+
+model PasswordResetOtp {
+  id         String        @id @default(cuid())
+  userId     String?
+  identityId String?
+  otpHash    String
+  expiresAt  DateTime
+  verified   Boolean       @default(false)
+  attempts   Int           @default(0)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+  user       User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  identity   AuthIdentity? @relation(fields: [identityId], references: [id], onDelete: Cascade)
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Resident {
+  id                             String                      @id @default(uuid())
+  first_name                     String
+  last_name                      String
+  email                          String                      @unique
+  phone                          String
+  dob                            String?
+  gender                         String?
+  estateId                       String
+  streetId                       String?
+  apartmentTypeId                String?
+  userId                         String?                     @unique
+  status                         ResidentStatus              @default(PENDING)
+  kycStatus                      KycStatus                   @default(NOT_SUBMITTED)
+  rejectionReason                String?
+  face_capture                   String?
+  house_no                       String
+  block                          String?
+  home_address                   String?
+  state_of_origin                String?
+  lga                            String?
+  id_type                        String?
+  id_no                          String?
+  id_document_front              String?
+  id_document_back               String?
+  nin                            String?
+  bvn                            String?
+  alternate_phone                String?
+  next_of_kin_name               String?
+  next_of_kin_phone              String?
+  next_of_kin_email              String?
+  next_of_kin_relationship       String?
+  guarantor_name                 String?
+  guarantor_occupation           String?
+  guarantor_work_address         String?
+  guarantor_id_no                String?
+  guarantor_id_relationship      String?
+  signed_guarantor_letter_upload String?
+  vehicle_plate_no               String?
+  vehicle_make                   String?
+  vehicle_color                  String?
+  proof_of_address_upload        String?
+  passport                       String?
+  tenancy_ownership_doc          String?
+  wallet_pin                     String?
+  passcode                       String?                     @unique
+  qrPayload                      String?                     @unique
+  qrCode                         String?
+  gateCredentialsIssuedAt        DateTime?
+  ndprConsentDataProcessing      Boolean                     @default(false)
+  ndprConsentIdentity            Boolean                     @default(false)
+  ndprConsentThirdParty          Boolean                     @default(false)
+  ndprConsentGivenAt             DateTime?
+  levyCleared                    Boolean                     @default(false)
+  profileDeclaration             Boolean                     @default(false)
+  completeProfile                Boolean                     @default(false)
+  approvedAt                     DateTime?
+  rejectedAt                     DateTime?
+  activationCodeExpiresAt        DateTime?
+  activatedAt                    DateTime?
+  createdAt                      DateTime                    @default(now())
+  estate                         Estate                      @relation(fields: [estateId], references: [id])
+  street                         EstateStreet?               @relation(fields: [streetId], references: [id])
+  apartmentType                  ApartmentType?              @relation(fields: [apartmentTypeId], references: [id])
+  user                           User?                       @relation(fields: [userId], references: [id])
+  emailChangeAudits              AdminEmailChangeAudit[]
+  emailChangeRequest             ResidentEmailChangeRequest?
+  visitors                       Visitor[]
+  incidents                      Incident[]
+  wallet                         Wallet?
+  levyAssignments                LevyAssignment[]
+  withdrawalRequests             WithdrawalRequest[]
+  shortletProperties             ShortletProperty[]
+  vehicles                       Vehicle[]
+  heavyVehiclePasses             HeavyVehiclePass[]
+  businessRegistrations          BusinessRegistration[]
+  partyInvitations               PartyInvitation[]
+  residentAssociates             ResidentAssociate[]
+  guardAccessLogs                GuardAccessLog[]
+  itemDiscrepancies              VisitorItemDiscrepancy[]
+  @@index([apartmentTypeId])
+  @@index([qrPayload])
+  @@index([status, kycStatus, gateCredentialsIssuedAt])
+}
+
+model ResidentSelfOnboarding {
+  id                      String                        @id @default(uuid())
+  estateId                String
+  fullName                String
+  houseNumber             String
+  residentAddress         String
+  whatsappPhone           String                        @unique
+  email                   String                        @unique
+  activationCodeHash      String
+  activationCodeExpiresAt DateTime
+  activatedAt             DateTime?
+  status                  ResidentSelfOnboardingStatus  @default(PENDING)
+  createdAt               DateTime                      @default(now())
+  updatedAt               DateTime                      @updatedAt
+  estate                  Estate                        @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  @@index([estateId, status])
+  @@index([whatsappPhone])
+}
+
+model ResidentAssociate {
+  id                      String                          @id @default(uuid())
+  residentId              String
+  userId                  String?                         @unique
+  category                ResidentAssociateCategory       @default(CO_RESIDENT)
+  fullName                String
+  email                   String?                         @unique
+  phoneNumber             String
+  role                    String                          @default("Co-resident")
+  idType                  String?
+  idNumber                String?
+  faceCapture             String?
+  workingDays             Weekday[]
+  entryTime               String?
+  exitTime                String?
+  passcode                String?                         @unique
+  qrPayload               String?                         @unique
+  qrCode                  String?
+  gateCredentialsIssuedAt DateTime?
+  ninVerificationStatus   NinVerificationStatus           @default(NOT_SUBMITTED)
+  ninVerificationData     Json?
+  approvalStatus          ResidentAssociateApprovalStatus @default(PENDING)
+  approvedAt              DateTime?
+  approvedById            String?
+  rejectionReason         String?
+  createdAt               DateTime                        @default(now())
+  updatedAt               DateTime                        @updatedAt
+  resident                Resident                        @relation(fields: [residentId], references: [id], onDelete: Cascade)
+  user                    User?                           @relation(fields: [userId], references: [id], onDelete: SetNull)
+  guardAccessLogs         GuardAccessLog[]
+  @@index([residentId])
+  @@index([userId])
+  @@index([category])
+  @@index([ninVerificationStatus])
+  @@index([qrPayload])
+  @@index([approvalStatus, gateCredentialsIssuedAt])
+}
+
+model EstateStreet {
+  id        String       @id @default(uuid())
+  estateId  String
+  name      String
+  createdAt DateTime     @default(now())
+  estate    Estate       @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  residents Resident[]
+  chatRooms ChatRoom[]
+  @@unique([estateId, name])
+  @@index([estateId])
+}
+
+model EstateSettings {
+  id                      String           @id @default(uuid())
+  estateId                String           @unique
+  freeVehicleLimit        Int              @default(1)
+  vehicleRegistrationFee  Decimal          @default(0)
+  applyKycLevyGracePeriod Boolean          @default(true)
+  applyApartmentType      Boolean          @default(false)
+  superGuardCount         Int              @default(1)
+  rosterModel             String           @default("HOURS_24")
+  accessMode              EstateAccessMode @default(CLOSED)
+  createdAt               DateTime         @default(now())
+  updatedAt               DateTime         @updatedAt
+  estate                  Estate           @relation(fields: [estateId], references: [id], onDelete: Cascade)
+}
+
+model ApartmentType {
+  id        String                   @id @default(uuid())
+  estateId  String
+  name      String
+  active    Boolean                  @default(true)
+  createdAt DateTime                 @default(now())
+  updatedAt DateTime                 @updatedAt
+  estate    Estate                   @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  residents Resident[]
+  levyPrices LevyApartmentTypePrice[]
+  @@unique([estateId, name])
+  @@index([estateId, active])
+}
+
+model HeavyVehicleCategory {
+  id          String             @id @default(uuid())
+  estateId    String
+  name        String
+  description String?
+  amount      Decimal
+  active      Boolean            @default(true)
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  estate      Estate             @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  passes      HeavyVehiclePass[]
+  @@unique([estateId, name])
+  @@index([estateId, active])
+}
+
+model ShortletSettings {
+  id                    String   @id @default(uuid())
+  estateId              String   @unique
+  annualRegistrationFee Decimal  @default(0)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  estate                Estate   @relation(fields: [estateId], references: [id], onDelete: Cascade)
+}
+
+model BusinessHubSettings {
+  id                 String                   @id @default(uuid())
+  estateId           String                   @unique
+  registrationFee    Decimal                  @default(0)
+  paymentFrequency   BusinessPaymentFrequency @default(ANNUAL)
+  maxVehiclesAllowed Int                      @default(1)
+  status             BusinessHubStatus        @default(DISABLED)
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+  estate             Estate                   @relation(fields: [estateId], references: [id], onDelete: Cascade)
+}
+
+model BusinessRegistration {
+  id                      String                     @id @default(uuid())
+  estateId                String
+  residentId              String
+  name                    String?
+  category                BusinessCategory
+  otherCategory           String?
+  validDays               Weekday[]
+  startTime               String
+  endTime                 String
+  maxVehiclesAllowed      Int
+  registrationFee         Decimal
+  paymentFrequency        BusinessPaymentFrequency
+  registrationStatus      BusinessRegistrationStatus @default(DRAFT)
+  paymentStatus           BusinessPaymentStatus      @default(UNPAID)
+  paidAt                  DateTime?
+  expiresAt               DateTime?
+  hasItems                Boolean                    @default(true)
+  itemCategories          VisitorItemCategory[]      @default([])
+  itemsDescription        String?
+  suspendedAt             DateTime?
+  suspensionReason        String?
+  passcode                String                     @unique
+  qrPayload               String                     @unique
+  qrCode                  String
+  gateCredentialsIssuedAt DateTime?
+  createdAt               DateTime                   @default(now())
+  updatedAt               DateTime                   @updatedAt
+  estate                  Estate                     @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  resident                Resident                   @relation(fields: [residentId], references: [id], onDelete: Cascade)
+  payments                BusinessPayment[]
+  accessLogs              BusinessAccessLog[]
+  guardAccessLogs         GuardAccessLog[]
+  itemDiscrepancies       VisitorItemDiscrepancy[]
+  @@index([estateId, registrationStatus])
+  @@index([residentId])
+  @@index([paymentStatus])
+  @@index([registrationStatus, expiresAt, gateCredentialsIssuedAt])
+}
+
+model BusinessPayment {
+  id             String                @id @default(uuid())
+  registrationId String
+  amount         Decimal
+  status         BusinessPaymentStatus
+  reference      String                @unique
+  paidAt         DateTime?
+  createdAt      DateTime              @default(now())
+  registration   BusinessRegistration  @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  @@index([registrationId])
+  @@index([status])
+}
+
+model BusinessAccessLog {
+  id             String                @id @default(uuid())
+  registrationId String?
+  passcode       String?
+  qrPayload      String?
+  gateName       String
+  vehiclePlate   String?
+  verifiedById   String?
+  allowed        Boolean
+  deniedReason   String?
+  createdAt      DateTime              @default(now())
+  registration   BusinessRegistration? @relation(fields: [registrationId], references: [id], onDelete: SetNull)
+  verifiedBy     User?                 @relation(fields: [verifiedById], references: [id], onDelete: SetNull)
+  @@index([registrationId])
+  @@index([verifiedById])
+  @@index([createdAt])
+}
+
+model EstateFinanceRecord {
+  id           String            @id @default(cuid())
+  estateId     String
+  recordedById String
+  type         FinanceRecordType
+  category     String?
+  description  String
+  amount       Decimal           @db.Decimal(15, 2)
+  recordedAt   DateTime          @default(now())
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+  estate       Estate            @relation(fields: [estateId], references: [id])
+  recordedBy   User              @relation(fields: [recordedById], references: [id])
+  @@index([estateId])
+  @@index([estateId, type])
+  @@index([recordedAt])
+}
+
+model Guard {
+  id                        String                      @id @default(uuid())
+  itemDiscrepancies         VisitorItemDiscrepancy[]
+  userId                    String                      @unique
+  estateId                  String
+  role                      GuardRole
+  teamId                    String?
+  full_name                 String
+  phone                     String
+  email                     String?
+  emailChangeAudits         AdminEmailChangeAudit[]
+  zone_assignment           String?
+  shift_pattern             String?
+  duty_cycle                String?
+  resumption_date           DateTime?
+  government_id_type        String?
+  government_id_no          String?
+  nin                       String?
+  kycStatus                 KycStatus                   @default(NOT_SUBMITTED)
+  height                    String?
+  build                     String?
+  distinguishing_marks      String?
+  id_document_url           String?
+  nok_name                  String?
+  nok_phone                 String?
+  nok_relationship          String?
+  guarantor_name            String?
+  guarantor_phone           String?
+  guarantor_occupation      String?
+  guarantor_work_address    String?
+  guarantor_nin             String?
+  guarantor_relationship    String?
+  guarantor_letter_url      String?
+  first_aid                 Boolean                     @default(false)
+  fire_safety               Boolean                     @default(false)
+  qr_gate_ops               Boolean                     @default(false)
+  biometric_capture         Boolean                     @default(false)
+  crisis_response           Boolean                     @default(false)
+  female_screening          Boolean                     @default(false)
+  self_defence              Boolean                     @default(false)
+  cctv_operation            Boolean                     @default(false)
+  salary_band               String?
+  bank_name                 String?
+  account_number            String?
+  account_name              String?
+  passport_photo_url        String?
+  faceCaptureKey            String?
+  faceCapturedAt            DateTime?
+  is_active                 Boolean                     @default(true)
+  createdAt                 DateTime                    @default(now())
+  updatedAt                 DateTime                    @updatedAt
+  approvedAt                DateTime?
+  estate                    Estate                      @relation(fields: [estateId], references: [id])
+  user                      User                        @relation(fields: [userId], references: [id])
+  team                      GuardTeam?                  @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  assignedIncidents         Incident[]                  @relation("AssignedIncidentGuard")
+  reportedIncidents         Incident[]                  @relation("ReportedIncidents")
+  gateLogs                  GateLog[]
+  accessLogs                GuardAccessLog[]
+  guardShifts               GuardShift[]
+  guardAttendances          GuardAttendance[]
+  patrolScans               PatrolScan[]
+  shiftSwapRequests         ShiftSwapRequest[]
+  SwapRequester             ShiftSwapRequest[]          @relation("SwapRequester")
+  SwapRecipient             ShiftSwapRequest[]          @relation("SwapRecipient")
+  guardSOSs                 GuardSOS[]
+  patrolAlerts              PatrolAlert[]
+  missedCheckpointAlerts    MissedCheckpointAlert[]
+  guardPerformanceSnapshots GuardPerformanceSnapshot[]
+  locations                 GuardLocation[]
+  superGuardTeam            GuardTeam?                  @relation("GuardTeamSuperGuard")
+}
+
+model GuardTeam {
+  id           String   @id @default(uuid())
+  estateId     String
+  name         String
+  sequence     Int
+  superGuardId String?  @unique
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  estate       Estate   @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  superGuard   Guard?   @relation("GuardTeamSuperGuard", fields: [superGuardId], references: [id], onDelete: SetNull)
+  guards       Guard[]
+  @@unique([estateId, sequence])
+  @@unique([estateId, name])
+  @@index([estateId])
+}
+
+model Gate {
+  id              String           @id @default(uuid())
+  estateId        String
+  name            String
+  active          Boolean          @default(true)
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  estate          Estate           @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  shifts          GuardShift[]
+  guardAccessLogs GuardAccessLog[]
+  @@unique([estateId, name])
+  @@index([estateId, active])
+}
+
+model Visitor {
+  id                     String                   @id @default(uuid())
+  estateId               String
+  residentId             String
+  name                   String
+  phone                  String?
+  purpose                String?
+  plate_no               String?
+  hasItems               Boolean                  @default(false)
+  itemCategories         VisitorItemCategory[]    @default([])
+  itemsDescription       String?
+  hasAccompanyingVisitor Boolean                  @default(false)
+  accompanyingVisitors   Json                     @default("[]")
+  visit_date             DateTime                 @default(now())
+  end_date               DateTime
+  total_entries          Int
+  remaining_entries      Int
+  status                 VisitorStatus            @default(PENDING)
+  passCode               String                   @unique
+  qr_code                String?
+  sms_code               String                   @unique
+  expiresAt              DateTime
+  timeRestriction        Boolean                  @default(false)
+  gps_lat                Float?
+  gps_lng                Float?
+  biometric_enabled      Boolean                  @default(false)
+  biometric_fee_paid     Boolean                  @default(false)
+  checkedInAt            DateTime?
+  checkedOutAt           DateTime?
+  createdAt              DateTime                 @default(now())
+  estate                 Estate                   @relation(fields: [estateId], references: [id])
+  resident               Resident                 @relation(fields: [residentId], references: [id])
+  gateLogs               GateLog[]
+  visitorLocations       VisitorLocation[]
+  trackingSessions       TrackingSession[]
+  gateQueues             GateQueue[]
+  guardAccessLogs        GuardAccessLog[]
+  itemDiscrepancies      VisitorItemDiscrepancy[]
+}
+
+model TrackingSession {
+  id             String            @id @default(cuid())
+  visitorId      String
+  visitor        Visitor           @relation(fields: [visitorId], references: [id])
+  token          String            @unique
+  isActive       Boolean           @default(true)
+  startedAt      DateTime          @default(now())
+  endedAt        DateTime?
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+  locations      VisitorLocation[]
+  currentLat     Float?
+  currentLng     Float?
+  lastLocationAt DateTime?
+  @@index([visitorId])
+  @@index([isActive])
+  @@index([visitorId, isActive])
+}
+
+model VisitorLocation {
+  id                String          @id @default(cuid())
+  trackingSessionId String
+  trackingSession   TrackingSession @relation(fields: [trackingSessionId], references: [id])
+  latitude          Float
+  longitude         Float
+  accuracy          Float?
+  createdAt         DateTime        @default(now())
+  visitor           Visitor?        @relation(fields: [visitorId], references: [id])
+  visitorId         String?
+  @@index([visitorId])
+  @@index([createdAt])
+  @@index([trackingSessionId, createdAt])
+}
+
+model GateLog {
+  id        String     @id @default(uuid())
+  visitorId String
+  guardId   String
+  action    GateAction
+  createdAt DateTime   @default(now())
+  visitor   Visitor    @relation(fields: [visitorId], references: [id])
+  guard     Guard      @relation(fields: [guardId], references: [id])
+  user      User?      @relation(fields: [userId], references: [id])
+  userId    String?
+}
+
+model ActivityLog {
+  id          String      @id @default(uuid())
+  estateId    String
+  category    LogCategory
+  action      String
+  description String
+  actorId     String?
+  actorRole   Role?
+  metadata    Json?
+  createdAt   DateTime    @default(now())
+  estate      Estate      @relation(fields: [estateId], references: [id])
+}
+
+model GateQueue {
+  id          String          @id @default(uuid())
+  estateId    String
+  visitorId   String
+  status      GateQueueStatus @default(WAITING)
+  scannedAt   DateTime        @default(now())
+  processedAt DateTime?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  estate      Estate          @relation(fields: [estateId], references: [id])
+  visitor     Visitor         @relation(fields: [visitorId], references: [id])
+  @@unique([visitorId, status])
+}
+
+model GuardShift {
+  id                     String             @id @default(uuid())
+  guardId                String
+  estateId               String
+  shiftDate              DateTime
+  shiftType              ShiftType
+  startTime              DateTime?
+  endTime                DateTime?
+  zone                   String?
+  gateName               String?
+  gateId                 String?
+  status                 ShiftStatus        @default(SCHEDULED)
+  notes                  String?
+  createdAt              DateTime           @default(now())
+  updatedAt              DateTime           @updatedAt
+  guard                  Guard              @relation(fields: [guardId], references: [id], onDelete: Cascade)
+  estate                 Estate             @relation(fields: [estateId], references: [id])
+  gate                   Gate?              @relation(fields: [gateId], references: [id], onDelete: Restrict)
+  accessLogs             GuardAccessLog[]
+  attendance             GuardAttendance?
+  patrolScans            PatrolScan[]
+  requesterShiftRequests ShiftSwapRequest[] @relation("RequesterShift")
+  targetShiftRequests    ShiftSwapRequest[] @relation("TargetShift")
+  shiftSwapRequests      ShiftSwapRequest[]
+  @@index([guardId, shiftDate])
+  @@index([estateId, shiftDate])
+  @@index([gateId])
+}
+
+model GuardAccessLog {
+  id                     String                  @id @default(uuid())
+  estateId               String
+  guardId                String
+  shiftId                String?
+  gateName               String
+  gateId                 String?
+  credentialType         GuardCredentialType
+  accessType             GuardAccessType?
+  allowed                Boolean
+  deniedReason           String?
+  entryMissing           Boolean                 @default(false)
+  idempotencyKey         String?                 @unique
+  itemDeclaration        Json?
+  residentId             String?
+  residentAssociateId    String?
+  visitorId              String?
+  businessRegistrationId String?
+  shortletBookingId      String?
+  vehicleId              String?
+  plateNumber            String?
+  direction              AccessDirection         @default(ENTRY)
+  verifiedAt             DateTime                @default(now())
+  estate                 Estate                  @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  gate                   Gate?                   @relation(fields: [gateId], references: [id], onDelete: SetNull)
+  guard                  Guard                   @relation(fields: [guardId], references: [id], onDelete: Cascade)
+  shift                  GuardShift?             @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  resident               Resident?               @relation(fields: [residentId], references: [id], onDelete: SetNull)
+  residentAssociate      ResidentAssociate?      @relation(fields: [residentAssociateId], references: [id], onDelete: SetNull)
+  visitor                Visitor?                @relation(fields: [visitorId], references: [id], onDelete: SetNull)
+  businessRegistration   BusinessRegistration?   @relation(fields: [businessRegistrationId], references: [id], onDelete: SetNull)
+  shortletBooking        ShortletBooking?        @relation(fields: [shortletBookingId], references: [id], onDelete: SetNull)
+  vehicle                Vehicle?                @relation(fields: [vehicleId], references: [id], onDelete: SetNull)
+  itemDiscrepancies      VisitorItemDiscrepancy[]
+  @@index([estateId, verifiedAt])
+  @@index([guardId, verifiedAt])
+  @@index([gateId])
+  @@index([shiftId, verifiedAt])
+  @@index([gateName, verifiedAt])
+  @@index([accessType, verifiedAt])
+  @@index([vehicleId, verifiedAt])
+}
+
+model VisitorItemDiscrepancy {
+  id                     String                  @id @default(uuid())
+  estateId               String
+  guardId                String
+  guardAccessLogId       String
+  visitorId              String?
+  businessRegistrationId String?
+  residentId             String?
+  declaredHasItems       Boolean
+  declaredCategories     VisitorItemCategory[]
+  declaredDescription    String?
+  observedItems          String
+  description            String?
+  status                 ItemDiscrepancyStatus   @default(OPEN)
+  resolution             String?
+  resolvedById           String?
+  resolvedAt             DateTime?
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+  estate                 Estate                  @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  guard                  Guard                   @relation(fields: [guardId], references: [id], onDelete: Cascade)
+  guardAccessLog         GuardAccessLog          @relation(fields: [guardAccessLogId], references: [id], onDelete: Cascade)
+  visitor                Visitor?                @relation(fields: [visitorId], references: [id], onDelete: SetNull)
+  businessRegistration   BusinessRegistration?   @relation(fields: [businessRegistrationId], references: [id], onDelete: SetNull)
+  resident               Resident?               @relation(fields: [residentId], references: [id], onDelete: SetNull)
+  resolvedBy             User?                   @relation("ItemDiscrepancyResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+  @@index([estateId, status, createdAt])
+  @@index([visitorId])
+  @@index([businessRegistrationId])
+  @@index([residentId])
+}
+
+model GuardAttendance {
+  id               String           @id @default(uuid())
+  shiftId          String           @unique
+  guardId          String
+  clockInAt        DateTime?
+  clockInLatitude  Float?
+  clockInLongitude Float?
+  clockInPhotoUrl  String?
+  clockOutAt       DateTime?
+  clockOutLatitude Float?
+  clockOutLongitude Float?
+  clockOutPhotoUrl String?
+  handoverNotes    String?
+  minutesLate      Int              @default(0)
+  minutesWorked    Int              @default(0)
+  overtimeMinutes  Int              @default(0)
+  attendanceStatus AttendanceStatus @default(PRESENT)
+  status           AttendanceStatus
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  shift            GuardShift       @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+  guard            Guard            @relation(fields: [guardId], references: [id], onDelete: Cascade)
+  @@index([guardId, clockInAt])
+}
+
+model PatrolCheckpoint {
+  id                     String                  @id @default(uuid())
+  estateId               String
+  name                   String
+  qrCode                 String?
+  zone                   String?
+  location               String?
+  description            String?
+  latitude               Float?
+  longitude              Float?
+  requiredFrequency      Int
+  isActive               Boolean                 @default(true)
+  createdAt              DateTime                @default(now())
+  updatedAt              DateTime                @updatedAt
+  estate                 Estate                  @relation(fields: [estateId], references: [id])
+  scans                  PatrolScan[]
+  patrolAlerts           PatrolAlert[]
+  missedCheckpointAlerts MissedCheckpointAlert[]
+  @@index([estateId, zone])
+}
+
+model PatrolScan {
+  id               String           @id @default(uuid())
+  guardId          String
+  checkpointId     String
+  shiftId          String?
+  estateId         String
+  scannedAt        DateTime         @default(now())
+  latitude         Float?
+  longitude        Float?
+  isValid          Boolean          @default(true)
+  distanceFromSite Float?
+  notes            String?
+  guard            Guard            @relation(fields: [guardId], references: [id], onDelete: Cascade)
+  checkpoint       PatrolCheckpoint @relation(fields: [checkpointId], references: [id], onDelete: Cascade)
+  shift            GuardShift?      @relation(fields: [shiftId], references: [id])
+  estate           Estate           @relation(fields: [estateId], references: [id])
+  @@index([guardId, scannedAt])
+  @@index([checkpointId, scannedAt])
+}
+
+model PatrolAlert {
+  id           String            @id @default(uuid())
+  estateId     String
+  checkpointId String?
+  guardId      String?
+  type         String
+  message      String
+  resolved     Boolean           @default(false)
+  createdAt    DateTime          @default(now())
+  checkpoint   PatrolCheckpoint? @relation(fields: [checkpointId], references: [id])
+  guard        Guard?            @relation(fields: [guardId], references: [id])
+}
+
+model ShiftSwapRequest {
+  id               String          @id @default(uuid())
+  requesterGuardId String
+  targetGuardId    String
+  requesterShiftId String
+  targetShiftId    String
+  estateId         String
+  reason           ShiftSwapReason
+  details          String?
+  status           ShiftSwapStatus @default(PENDING)
+  reviewedBy       String?
+  reviewedAt       DateTime?
+  reviewNote       String?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+  requester        Guard           @relation("SwapRequester", fields: [requesterGuardId], references: [id], onDelete: Cascade)
+  target           Guard           @relation("SwapRecipient", fields: [targetGuardId], references: [id], onDelete: Cascade)
+  requesterShift   GuardShift      @relation("RequesterShift", fields: [requesterShiftId], references: [id], onDelete: Cascade)
+  targetShift      GuardShift      @relation("TargetShift", fields: [targetShiftId], references: [id], onDelete: Cascade)
+  estate           Estate          @relation(fields: [estateId], references: [id])
+  guard            Guard?          @relation(fields: [guardId], references: [id])
+  guardId          String?
+  guardShift       GuardShift?     @relation(fields: [guardShiftId], references: [id])
+  guardShiftId     String?
+  @@index([estateId, status])
+  @@index([requesterGuardId, status])
+  @@index([targetGuardId, status])
+}
+
+model GuardSOS {
+  id             String           @id @default(uuid())
+  guardId        String
+  estateId       String
+  incidentId     String?          @unique
+  category       GuardSOSCategory
+  zone           String?
+  message        String?
+  latitude       Float?
+  longitude      Float?
+  status         GuardSOSStatus   @default(ACTIVE)
+  acknowledgedAt DateTime?
+  acknowledgedBy String?
+  resolvedBy     String?
+  resolvedAt     DateTime?
+  resolutionNote String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  guard          Guard            @relation(fields: [guardId], references: [id], onDelete: Cascade)
+  estate         Estate           @relation(fields: [estateId], references: [id])
+  incident       Incident?        @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+  @@index([guardId, createdAt])
+  @@index([status, createdAt])
+  @@index([incidentId])
+}
+
+model Incident {
+  id                      String                    @id @default(uuid())
+  estateId                String
+  reportedByResidentId    String?
+  reportedByGuardId       String?
+  title                   String
+  category                IncidentCategory
+  description             String
+  severity                IncidentSeverity
+  priority                TicketPriority?
+  photos                  Json?
+  occurredAt              DateTime                  @default(now())
+  status                  IncidentStatus            @default(OPEN)
+  adminNotes              String?
+  materialsUsed           String?
+  timeTaken               String?
+  createdAt               DateTime                  @default(now())
+  updatedAt               DateTime                  @updatedAt
+  location                String?
+  beforePhotos            Json?
+  afterPhotos             Json?
+  assignedToGuardId       String?
+  assignedToUserId        String?
+  slaDeadline             DateTime?
+  startedAt               DateTime?
+  completedAt             DateTime?
+  completionNote          String?
+  residentRating          Int?
+  silencedAt              DateTime?
+  silencedBy              String?
+  estate                  Estate                    @relation(fields: [estateId], references: [id])
+  reportedByResident      Resident?                 @relation(fields: [reportedByResidentId], references: [id])
+  reportedByGuard         Guard?                    @relation("ReportedIncidents", fields: [reportedByGuardId], references: [id])
+  assignedToGuard         Guard?                    @relation("AssignedIncidentGuard", fields: [assignedToGuardId], references: [id])
+  assignedToUser          User?                     @relation("AssignedIncidentUser", fields: [assignedToUserId], references: [id])
+  guardSos                GuardSOS?
+  timeline                IncidentTimelineEntry[]
+  chatRoom                ChatRoom?
+  notifications           EmergencyNotification[]
+  emergencyContactActions EmergencyContactAction[]
+  @@index([estateId])
+  @@index([category])
+}
+
+model IncidentTimelineEntry {
+  id         String                @id @default(uuid())
+  incidentId String
+  event      IncidentTimelineEvent
+  actorId    String?
+  actorRole  Role?
+  note       String?
+  location   String?
+  metadata   Json?
+  createdAt  DateTime              @default(now())
+  incident   Incident              @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  actor      User?                 @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  @@index([incidentId, createdAt])
+  @@index([event])
+}
+
+model MissedCheckpointAlert {
+  id           String           @id @default(cuid())
+  estateId     String
+  checkpointId String
+  checkpoint   PatrolCheckpoint @relation(fields: [checkpointId], references: [id])
+  guardId      String?
+  guard        Guard?           @relation(fields: [guardId], references: [id])
+  expectedAt   DateTime
+  resolvedAt   DateTime?
+  status       AlertStatus      @default(ACTIVE)
+  createdAt    DateTime         @default(now())
+}
+
+model GuardPerformanceSnapshot {
+  id              String   @id @default(uuid())
+  guardId         String
+  estateId        String
+  periodStart     DateTime
+  periodEnd       DateTime
+  attendanceScore Float    @default(0)
+  patrolScore     Float    @default(0)
+  sosScore        Float    @default(0)
+  incidentScore   Float    @default(0)
+  swapScore       Float    @default(0)
+  penaltyScore    Float    @default(0)
+  totalScore      Float    @default(0)
+  rank            Int?
+  badge           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  guard           Guard    @relation(fields: [guardId], references: [id], onDelete: Cascade)
+  estate          Estate   @relation(fields: [estateId], references: [id])
+  @@index([guardId, periodStart])
+  @@index([estateId, periodStart])
+  @@index([totalScore])
+}
+
+model GuardLocation {
+  id           String   @id @default(uuid())
+  guardId      String
+  estateId     String
+  latitude     Float
+  longitude    Float
+  speed        Float?
+  heading      Float?
+  batteryLevel Int?
+  recordedAt   DateTime @default(now())
+  guard        Guard    @relation(fields: [guardId], references: [id], onDelete: Cascade)
+  estate       Estate   @relation(fields: [estateId], references: [id])
+  @@index([guardId, recordedAt])
+  @@index([estateId, recordedAt])
+}
+
+model SupportTicket {
+  id               String                       @id @default(uuid())
+  estateId         String
+  createdById      String
+  resolvedById     String?
+  cancelledById    String?
+  reference        String                       @unique
+  title            String
+  description      String
+  category         SupportTicketCategory
+  priority         TicketPriority               @default(P3_ROUTINE)
+  status           SupportTicketStatus          @default(OPEN)
+  resolutionNote   String?
+  cancellationNote String?
+  createdAt        DateTime                     @default(now())
+  updatedAt        DateTime                     @updatedAt
+  resolvedAt       DateTime?
+  cancelledAt      DateTime?
+  estate           Estate                       @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  createdBy        User                         @relation("SupportTicketCreator", fields: [createdById], references: [id])
+  resolvedBy       User?                        @relation("SupportTicketResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+  cancelledBy      User?                        @relation("SupportTicketCanceller", fields: [cancelledById], references: [id], onDelete: SetNull)
+  timeline         SupportTicketTimelineEntry[]
+  user             User?                        @relation(fields: [userId], references: [id])
+  userId           String?
+  @@index([estateId])
+  @@index([estateId, status])
+  @@index([createdById])
+  @@index([createdAt])
+}
+
+model SupportTicketTimelineEntry {
+  id              String                     @id @default(uuid())
+  supportTicketId String
+  event           SupportTicketTimelineEvent
+  actorId         String?
+  actorRole       Role?
+  note            String?
+  createdAt       DateTime                   @default(now())
+  supportTicket   SupportTicket              @relation(fields: [supportTicketId], references: [id], onDelete: Cascade)
+  actor           User?                      @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  @@index([supportTicketId, createdAt])
+}
+
+model Announcement {
+  id            String                @id @default(uuid())
+  estateId      String
+  authorId      String
+  title         String
+  body          String
+  category      AnnouncementCategory
+  audience      AnnouncementAudience
+  isPinned      Boolean               @default(false)
+  sendSms       Boolean               @default(false)
+  likesCount    Int                   @default(0)
+  commentsCount Int                   @default(0)
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+  estate        Estate                @relation(fields: [estateId], references: [id])
+  author        User                  @relation(fields: [authorId], references: [id])
+  comments      AnnouncementComment[]
+  likes         AnnouncementLike[]
+  @@index([estateId])
+  @@index([createdAt])
+}
+
+model AnnouncementComment {
+  id             String       @id @default(uuid())
+  announcementId String
+  userId         String
+  comment        String
+  createdAt      DateTime     @default(now())
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id])
+  @@index([announcementId])
+}
+
+model AnnouncementLike {
+  id             String       @id @default(uuid())
+  announcementId String
+  userId         String
+  createdAt      DateTime     @default(now())
+  announcement   Announcement @relation(fields: [announcementId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id])
+  @@unique([announcementId, userId])
+}
+
+model ChatRoom {
+  id           String                    @id @default(uuid())
+  estateId     String
+  streetId     String?
+  incidentId   String?                   @unique
+  name         String
+  type         ChatRoomType
+  block        String?
+  closedAt     DateTime?
+  createdAt    DateTime                  @default(now())
+  estate       Estate                    @relation(fields: [estateId], references: [id])
+  street       EstateStreet?             @relation(fields: [streetId], references: [id])
+  incident     Incident?                 @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  messages     ChatMessage[]
+  participants IncidentChatParticipant[]
+  @@index([estateId, block])
+  @@index([estateId, type])
+  @@index([streetId])
+  @@index([incidentId])
+}
+
+model IncidentChatParticipant {
+  id        String   @id @default(uuid())
+  roomId    String
+  userId    String
+  createdAt DateTime @default(now())
+  room      ChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([roomId, userId])
+  @@index([userId])
+}
+
+model EmergencyNotification {
+  id          String                     @id @default(uuid())
+  incidentId  String
+  recipientId String
+  event       EmergencyNotificationEvent
+  deliveredAt DateTime                   @default(now())
+  metadata    Json?
+  incident    Incident                   @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  recipient   User                       @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  @@unique([incidentId, recipientId, event])
+  @@index([recipientId, deliveredAt])
+}
+
+model EmergencyContact {
+  id        String                   @id @default(uuid())
+  estateId  String
+  name      String
+  type      EmergencyContactType
+  phone     String
+  smsPhone  String?
+  isActive  Boolean                  @default(true)
+  createdAt DateTime                 @default(now())
+  updatedAt DateTime                 @updatedAt
+  estate    Estate                   @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  actions   EmergencyContactAction[]
+  @@index([estateId, isActive])
+}
+
+model EmergencyContactAction {
+  id          String                     @id @default(uuid())
+  estateId    String
+  incidentId  String?
+  contactId   String?
+  actorId     String
+  action      EmergencyContactActionType
+  destination String
+  note        String?
+  metadata    Json?
+  createdAt   DateTime                   @default(now())
+  estate      Estate                     @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  incident    Incident?                  @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+  contact     EmergencyContact?          @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  actor       User                       @relation(fields: [actorId], references: [id], onDelete: Cascade)
+  @@index([estateId, createdAt])
+  @@index([incidentId])
+}
+
+model ChatMessage {
+  id        String   @id @default(uuid())
+  roomId    String
+  senderId  String
+  message   String
+  createdAt DateTime @default(now())
+  room      ChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender    User     @relation(fields: [senderId], references: [id])
+  @@index([roomId])
+  @@index([senderId])
+  @@index([createdAt])
+}
+
+model ChatReadReceipt {
+  id         String   @id @default(uuid())
+  userId     String
+  roomId     String
+  lastReadAt DateTime
+  @@unique([userId, roomId])
+}
+
+model Poll {
+  id          String       @id @default(uuid())
+  estateId    String
+  createdById String
+  question    String
+  audience    PollAudience @default(ALL_RESIDENTS)
+  isClosed    Boolean      @default(false)
+  expiresAt   DateTime?
+  createdAt   DateTime     @default(now())
+  estate      Estate       @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  createdBy   User         @relation(fields: [createdById], references: [id])
+  options     PollOption[]
+  votes       PollVote[]
+  @@index([estateId])
+}
+
+model PollOption {
+  id     String     @id @default(uuid())
+  pollId String
+  text   String
+  poll   Poll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  votes  PollVote[]
+  @@index([pollId])
+}
+
+model PollVote {
+  id        String     @id @default(uuid())
+  pollId    String
+  optionId  String
+  userId    String
+  createdAt DateTime   @default(now())
+  poll      Poll       @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  option    PollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+  user      User       @relation(fields: [userId], references: [id])
+  @@unique([pollId, userId])
+  @@index([pollId])
+  @@index([userId])
+}
+
+model Committee {
+  id          String            @id @default(uuid())
+  estateId    String
+  name        String
+  description String?
+  createdAt   DateTime          @default(now())
+  estate      Estate            @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  members     CommitteeMember[]
+}
+
+model CommitteeMember {
+  id          String    @id @default(uuid())
+  committeeId String
+  userId      String
+  createdAt   DateTime  @default(now())
+  committee   Committee @relation(fields: [committeeId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id])
+  @@unique([committeeId, userId])
+}
+
+model Levy {
+  id                  String                   @id @default(uuid())
+  estateId            String
+  createdById         String
+  title               String
+  description         String?
+  category            LevyCategory
+  period              String?
+  amount              Decimal
+  dueDate             DateTime
+  createdAt           DateTime                 @default(now())
+  estate              Estate                   @relation(fields: [estateId], references: [id], onDelete: Cascade)
+  createdBy           User                     @relation(fields: [createdById], references: [id])
+  assignments         LevyAssignment[]
+  apartmentTypePrices LevyApartmentTypePrice[]
+  @@unique([estateId, category, period])
+  @@index([estateId])
+}
+
+model LevyApartmentTypePrice {
+  id              String        @id @default(uuid())
+  levyId          String
+  apartmentTypeId String
+  amount          Decimal
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  levy            Levy          @relation(fields: [levyId], references: [id], onDelete: Cascade)
+  apartmentType   ApartmentType @relation(fields: [apartmentTypeId], references: [id])
+  @@unique([levyId, apartmentTypeId])
+  @@index([apartmentTypeId])
+}
+
+model LevyAssignment {
+  id                 String              @id @default(uuid())
+  levyId             String
+  residentId         String
+  amount             Decimal
+  headCount          Int                 @default(1)
+  status             LevyStatus          @default(PENDING)
+  paidAmount         Decimal             @default(0)
+  paidAt             DateTime?
+  levy               Levy                @relation(fields: [levyId], references: [id], onDelete: Cascade)
+  resident           Resident            @relation(fields: [residentId], references: [id])
+  walletTransactions WalletTransaction[]
+  @@unique([levyId, residentId])
+  @@index([residentId])
+}
+
+model Wallet {
+  id                    String              @id @default(uuid())
+  residentId            String?             @unique
+  estateId              String?             @unique
+  balance               Decimal             @default(0)
+  pinHash               String?
+  paystackCustomerCode  String?
+  virtualAccountNumber String?
+  virtualAccountName   String?
+  virtualBankName      String?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+  resident              Resident?           @relation(fields: [residentId], references: [id])
+  estate                Estate?             @relation(fields: [estateId], references: [id])
+  transactions          WalletTransaction[]
+}
+
+model WalletTransaction {
+  id               String                  @id @default(uuid())
+  walletId         String
+  type             WalletTransactionType
+  status           WalletTransactionStatus
+  amount           Decimal
+  levyAssignmentId String?
+  reference        String?                 @unique
+  description      String?
+  createdAt        DateTime                @default(now())
+  wallet           Wallet                  @relation(fields: [walletId], references: [id])
+  levyAssignment   LevyAssignment?         @relation(fields: [levyAssignmentId], references: [id])
+  @@index([walletId])
+}
+
+model WithdrawalRequest {
+  id              String           @id @default(uuid())
+  residentId      String
+  amount          Decimal
+  bankName        String
+  accountName     String
+  accountNumber   String
+  status          WithdrawalStatus @default(PENDING)
+  rejectionReason String?
+  approvedById    String?
+  createdAt       DateTime         @default(now())
+  approvedAt      DateTime?
+  paidAt          DateTime?
+  resident        Resident         @relation(fields: [residentId], references: [id])
+  approvedBy      User?            @relation("WithdrawalApprover", fields: [approvedById], references: [id])
+  @@index([residentId])
+  @@index([status])
+}
+
+model ShortletProperty {
+  id                  String            @id @default(uuid())
+  residentId          String
+  platform            String
+  listingUrl          String
+  bedrooms            Int
+  maxGuests           Int
+  annualFeePaid       Boolean           @default(false)
+  annualFeeExpiresAt  DateTime?
+  annualFeeAmount     Decimal           @default(0)
+  paidAt              DateTime?
+  expiresAt           DateTime?
+  paymentStatus       PaymentStatus     @default(PENDING)
+  regulationsAccepted Boolean
+  status              ShortletStatus    @default(INACTIVE)
+  createdAt           DateTime          @default(now())
+  updatedAt           DateTime          @updatedAt
+  resident            Resident          @relation(fields: [residentId], references: [id])
+  bookings            ShortletBooking[]
+  @@index([residentId, status])
+}
+
+model ShortletBooking {
+  id                String              @id @default(uuid())
+  propertyId        String
+  guestName         String
+  guestPhone        String
+  nationality       String
+  guestCount        Int
+  platform          String
+  checkInDate       DateTime
+  checkOutDate      DateTime
+  qrCode            String?
+  qrPayload         String?             @unique
+  smsCode           String              @unique
+  biometricRequired Boolean             @default(false)
+  status            BookingStatus       @default(ACTIVE)
+  createdAt         DateTime            @default(now())
+  property          ShortletProperty    @relation(fields: [propertyId], references: [id])
+  logs              ShortletAccessLog[]
+  guardAccessLogs   GuardAccessLog[]
+  @@index([propertyId, status])
+  @@index([smsCode])
+  @@index([qrPayload])
+}
+
+model ShortletAccessLog {
+  id           String           @id @default(uuid())
+  bookingId    String?
+  type         AccessType
+  gateId       String?
+  gateName     String?
+  verifiedById String?
+  deniedReason String?
+  allowed      Boolean          @default(true)
+  createdAt    DateTime         @default(now())
+  booking      ShortletBooking? @relation(fields: [bookingId], references: [id])
+  verifiedBy   User?            @relation("ShortletAccessVerifier", fields: [verifiedById], references: [id])
+  @@index([bookingId, createdAt])
+  @@index([verifiedById])
+}
+
+model Vehicle {
+  id                 String             @id @default(uuid())
+  residentId         String
+  plateNumber        String             @unique
+  vehicleType        String
+  make               String
+  model              String?
+  color              String
+  year               Int
+  registrationDocUrl String
+  vehiclePhotoUrl    String
+  status             VehicleStatus
+  approvedAt         DateTime?
+  approvedById       String?
+  rejectionReason    String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  resident           Resident           @relation(fields: [residentId], references: [id])
+  approvedBy         User?              @relation("VehicleApprover", fields: [approvedById], references: [id])
+  logs               VehicleAccessLog[]
+  guardAccessLogs    GuardAccessLog[]
+}
+
+model VehicleAccessLog {
+  id          String          @id @default(uuid())
+  vehicleId   String
+  plateNumber String
+  gateName    String
+  direction   AccessDirection
+  capturedAt  DateTime        @default(now())
+  vehicle     Vehicle         @relation(fields: [vehicleId], references: [id])
+  @@index([vehicleId, capturedAt])
+  @@index([plateNumber])
+}
+
+model HeavyVehiclePass {
+  id                     String                    @id @default(uuid())
+  residentId             String
+  heavyVehicleCategoryId String
+  driverName             String
+  driverPhone            String
+  plateNumber            String
+  vehicleDescription     String
+  entryDate              DateTime
+  exitDate               DateTime
+  paymentOption          PaymentOption
+  amount                 Decimal
+  status                 HeavyVehicleRequestStatus @default(PENDING)
+  paymentStatus          PaymentStatus             @default(PENDING)
+  approvedById           String?
+  approvedAt             DateTime?
+  rejectionReason        String?
+  createdAt              DateTime                  @default(now())
+  updatedAt              DateTime                  @updatedAt
+  resident               Resident                  @relation(fields: [residentId], references: [id])
+  heavyVehicleCategory   HeavyVehicleCategory      @relation(fields: [heavyVehicleCategoryId], references: [id])
+  approvedBy             User?                     @relation("HeavyVehicleApprover", fields: [approvedById], references: [id])
+  logs                   HeavyVehicleAccessLog[]
+  @@index([residentId, status])
+  @@index([heavyVehicleCategoryId])
+  @@index([plateNumber])
+}
+
+model HeavyVehicleAccessLog {
+  id                 String           @id @default(uuid())
+  heavyVehiclePassId String
+  gateName           String
+  direction          AccessDirection
+  capturedAt         DateTime         @default(now())
+  heavyVehiclePass   HeavyVehiclePass @relation(fields: [heavyVehiclePassId], references: [id])
+  @@index([heavyVehiclePassId, capturedAt])
+}
+
+// ==========================================
+// 4. PSC PLATFORM MODELS (OWNED BY PSC)
+// ==========================================
+
+model PscCompany {
+  id                          String                @id @default(uuid())
+  legalCompanyName            String
+  tradingName                 String?
+  companyRegistrationNumber   String?               @unique
+  nscdcLicenceNumber          String?
+  businessEmail               String                @unique
+  businessPhone               String
+  country                     String
+  state                       String
+  city                        String
+  businessAddress             String
+  primaryColor                String?
+  logoUrl                     String?
+  verificationStatus          PscVerificationStatus @default(PENDING_VERIFICATION)
+  verificationProvider        String?               @default("QoreId")
+  verificationProviderRef     String?
+  activeEstateCount           Int                   @default(0)
+  eligibleForMultiSite        Boolean               @default(false)
+  eligibilityCheckedAt        DateTime?
+  isActivated                 Boolean               @default(false)
+  activatedAt                 DateTime?
+  subscriptionBillingFrequency String?
+  createdAt                   DateTime              @default(now())
+  updatedAt                   DateTime              @updatedAt
+
+  users                       PscUser[]
+  guards                      PscGuard[]
+  contracts                   PscContract[]
+  serviceCategories           PscServiceCategory[]
+  sites                       PscSite[]
+  grants                      PscEstateGrant[]
+  rosterShifts                PscRosterShift[]
+  dispatches                  PscIncidentDispatch[]
+  audits                      PscAudit[]
+  reports                     PscReport[]
+  invoices                    PscInvoice[]
+  accessAuditLogs             PscAccessAuditLog[]
+}
+
+model PscUser {
+  id                    String      @id @default(uuid())
+  pscId                 String
+  fullName              String
+  email                 String      @unique
+  phone                 String
+  passwordHash          String
+  jobTitle              String
+  role                  PscRole     @default(PSC_SUPER_ADMIN)
+  isActive              Boolean     @default(true)
+  termsAccepted         Boolean     @default(true)
+  privacyPolicyAccepted Boolean     @default(true)
+  createdAt             DateTime    @default(now())
+  updatedAt             DateTime    @updatedAt
+
+  psc                   PscCompany  @relation(fields: [pscId], references: [id], onDelete: Cascade)
+  @@index([pscId])
+}
+
+model PscServiceCategory {
+  id          String      @id @default(uuid())
+  pscId       String
+  name        String
+  description String?
+  basePrice   Decimal     @default(0)
+  unit        String      @default("PER_GUARD_PER_MONTH")
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  psc         PscCompany  @relation(fields: [pscId], references: [id], onDelete: Cascade)
+  @@index([pscId])
+}
+
+model PscGuard {
+  id                        String              @id @default(uuid())
+  pscId                     String
+  hubGuardId                String?
+  firstName                 String
+  lastName                  String
+  employeeReferenceNumber   String
+  phone                     String
+  email                     String?
+  address                   String
+  employmentStatus          PscEmploymentStatus @default(ACTIVE)
+  licenceNumber             String?
+  licenceIssuingAuthority   String?
+  licenceIssueDate          DateTime?
+  licenceExpiryDate         DateTime?
+  isEligibleForDeployment   Boolean             @default(true)
+  guarantorName             String?
+  guarantorPhone            String?
+  guarantorEmail            String?
+  guarantorAddress          String?
+  guarantorRelationship     String?
+  equipmentIssued           Json?               @default("[]")
+  trainingRecords           Json?               @default("[]")
+  performanceScorecards     Json?               @default("[]")
+  createdAt                 DateTime            @default(now())
+  updatedAt                 DateTime            @updatedAt
+
+  psc                       PscCompany          @relation(fields: [pscId], references: [id], onDelete: Cascade)
+  shifts                    PscRosterShift[]
+  @@unique([pscId, employeeReferenceNumber])
+  @@index([pscId, isEligibleForDeployment])
+}
+
+model PscContract {
+  id                        String              @id @default(uuid())
+  pscId                     String
+  estateId                  String
+  contractReference         String
+  startDate                 DateTime
+  endDate                   DateTime
+  requiredGuardHeadcount    Int
+  shiftPatterns             Json                @default("[]")
+  securityPostRequirements  Json                @default("[]")
+  serviceLevelAgreements    Json
+  serviceCategoryIds        Json                @default("[]")
+  agreedFee                 Decimal
+  currency                  String              @default("NGN")
+  billingMethod             String              @default("PER_DEPLOYED_GUARD")
+  billingFrequency          String              @default("MONTHLY")
+  contractStatus            PscContractStatus   @default(PENDING_AUTHORIZATION)
+  renewalHistory            Json?               @default("[]")
+  terminationReason         String?
+  terminatedAt              DateTime?
+  createdAt                 DateTime            @default(now())
+  updatedAt                 DateTime            @updatedAt
+
+  psc                       PscCompany          @relation(fields: [pscId], references: [id], onDelete: Cascade)
+  estate                    Estate              @relation(fields: [estateId], references: [id], onDelete: Restrict)
+  sites                     PscSite[]
+  grants                    PscEstateGrant[]
+  invoices                  PscInvoice[]
+  @@unique([pscId, contractReference])
+  @@index([pscId, estateId])
+}
+
+model PscSite {
+  id                  String        @id @default(uuid())
+  pscId               String
+  estateId            String
+  contractId          String
+  siteName            String
+  address             String
+  securityPosts       Json          @default("[]")
+  patrolRequirements  Json?
+  incidentEscalation  Json?
+  siteStatus          PscSiteStatus @default(AWAITING_AUTHORIZATION)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+
+  psc                 PscCompany    @relation(fields: [pscId], references: [id], onDelete: Cascade)
+  contract            PscContract   @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  estate              Estate        @relation(fields: [estateId], references: [id], onDelete: Restrict)
+  @@index([pscId, estateId])
+}
+
+model PscEstateGrant {
+  id                String              @id @default(uuid())
+  pscId             String
+  estateId          String
+  contractId        String
+  scopes            PscGrantScope[]
+  status            PscGrantStatus      @default(ACTIVE)
+  expiresAt         DateTime
+  approvedBy        String
+  revokedAt         DateTime?
+  revokedBy         String?
+  revocationReason  String?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+
+  psc               PscCompany          @relation(fields: [pscId], references: [id], onDelete: Cascade)
+  contract          PscContract         @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  estate            Estate              @relation(fields: [estateId], references: [id], onDelete: Restrict)
+  auditLogs         PscAccessAuditLog[]
+  @@index([pscId, estateId, status])
+}
+
+model PscRosterShift {
+  id                    String          @id @default(uuid())
+  pscId                 String
+  estateId              String
+  siteId                String
+  contractId            String
+  postId                String
+  postName              String
+  guardId               String
+  shiftStartTime        DateTime
+  shiftEndTime          DateTime
+  shiftStatus           PscShiftStatus  @default(SCHEDULED)
+  replacementForShiftId String?
+  replacementReason     String?
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  psc                   PscCompany      @relation(fields: [pscId], references: [id], onDelete: Cascade)
+  guard                 PscGuard        @relation(fields: [guardId], references: [id], onDelete: Restrict)
+  estate                Estate          @relation(fields: [estateId], references: [id], onDelete: Restrict)
+  @@index([guardId, shiftStartTime, shiftEndTime])
+  @@index([estateId, shiftStartTime])
+}
+
+model PscIncidentDispatch {
+  id                  String                    @id @default(uuid())
+  pscId               String
+  estateId            String
+  incidentId          String
+  guardId             String
+  backupGuardId       String?
+  dispatchNotes       String?
+  status              PscIncidentDispatchStatus @default(REPORTED)
+  resolutionNotes     String?
+  resolvedAt          DateTime?
+  resolvedBy          String?
+  isSos               Boolean                   @default(false)
+  severity            IncidentSeverity          @default(HIGH)
+  locationDescription String?
+  distressNotes       String?
+  createdAt           DateTime                  @default(now())
+  updatedAt           DateTime                  @updatedAt
+
+  psc                 PscCompany                @relation(fields: [pscId], references: [id], onDelete: Cascade)
+  estate              Estate                    @relation(fields: [estateId], references: [id], onDelete: Restrict)
+  @@index([pscId, estateId])
+}
+
+model PscAudit {
+  id                            String      @id @default(uuid())
+  pscId                         String
+  estateId                      String
+  siteId                        String
+  auditPeriod                   String
+  attendanceScorePercent        Float
+  patrolComplianceScorePercent  Float
+  findings                      String
+  outcome                       String
+  correctiveActions             Json        @default("[]")
+  createdAt                     DateTime    @default(now())
+  updatedAt                     DateTime    @updatedAt
+
+  psc                           PscCompany  @relation(fields: [pscId], references: [id], onDelete: Cascade)
+  estate                        Estate      @relation(fields: [estateId], references: [id], onDelete: Restrict)
+  @@index([pscId, estateId])
+}
+
+model PscReport {
+  id              String      @id @default(uuid())
+  pscId           String
+  estateId        String
+  reportingPeriod String
+  startDate       DateTime
+  endDate         DateTime
+  metrics         Json
+  generatedAt     DateTime    @default(now())
+
+  psc             PscCompany  @relation(fields: [pscId], references: [id], onDelete: Cascade)
+  estate          Estate      @relation(fields: [estateId], references: [id], onDelete: Restrict)
+  @@index([pscId, estateId])
+}
+
+model PscInvoice {
+  id                String            @id @default(uuid())
+  pscId             String
+  estateId          String
+  contractId        String
+  invoiceNumber     String            @unique
+  billingPeriod     String
+  subtotal          Decimal
+  taxAmount         Decimal
+  totalAmount       Decimal
+  dueDate           DateTime
+  status            PscInvoiceStatus  @default(ISSUED)
+  paidAt            DateTime?
+  paymentReference  String?
+  paymentMethod     String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  psc               PscCompany        @relation(fields: [pscId], references: [id], onDelete: Cascade)
+  contract          PscContract       @relation(fields: [contractId], references: [id], onDelete: Restrict)
+  estate            Estate            @relation(fields: [estateId], references: [id], onDelete: Restrict)
+  @@unique([contractId, billingPeriod])
+  @@index([pscId, estateId])
+}
+
+model PscAccessAuditLog {
+  id                  String          @id @default(uuid())
+  pscId               String
+  estateId            String
+  grantId             String?
+  resourceRequested   String
+  accessResult        String
+  denialReason        String?
+  performedBy         String?
+  createdAt           DateTime        @default(now())
+
+  psc                 PscCompany      @relation(fields: [pscId], references: [id], onDelete: Cascade)
+  grant               PscEstateGrant? @relation(fields: [grantId], references: [id], onDelete: SetNull)
+  estate              Estate          @relation(fields: [estateId], references: [id], onDelete: Restrict)
+  @@index([estateId, createdAt])
+  @@index([pscId, createdAt])
+}
+
