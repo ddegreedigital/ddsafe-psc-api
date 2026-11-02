@@ -1,0 +1,65 @@
+export enum PscVerificationStatus {
+  PENDING_VERIFICATION = 'PENDING_VERIFICATION',
+  VERIFIED = 'VERIFIED',
+  REJECTED = 'REJECTED',
+  SUSPENDED = 'SUSPENDED',
+}
+
+export enum GrantStatus {
+  PENDING = 'PENDING',
+  ACTIVE = 'ACTIVE',
+  REVOKED = 'REVOKED',
+  EXPIRED = 'EXPIRED',
+}
+
+export enum ContractStatus {
+  DRAFT = 'DRAFT',
+  PENDING_AUTHORIZATION = 'PENDING_AUTHORIZATION',
+  ACTIVE = 'ACTIVE',
+  EXPIRED = 'EXPIRED',
+  TERMINATED = 'TERMINATED',
+}
+
+export enum AssignmentStatus {
+  SCHEDULED = 'SCHEDULED',
+  CHECKED_IN = 'CHECKED_IN',
+  COMPLETED = 'COMPLETED',
+  LATE = 'LATE',
+  NO_SHOW = 'NO_SHOW',
+  REPLACED = 'REPLACED',
+}
+
+export enum IncidentStatus {
+  REPORTED = 'REPORTED',
+  ACKNOWLEDGED = 'ACKNOWLEDGED',
+  DISPATCHED = 'DISPATCHED',
+  RESOLVED = 'RESOLVED',
+}
+
+export enum EmploymentStatus {
+  ACTIVE = 'ACTIVE',
+  INACTIVE = 'INACTIVE',
+  PROBATION = 'PROBATION',
+  TERMINATED = 'TERMINATED',
+  SUSPENDED = 'SUSPENDED',
+}
+
+export enum VettingStatus {
+  PENDING_VETTING = 'PENDING_VETTING',
+  VETTED = 'VETTED',
+  REJECTED = 'REJECTED',
+}
+
+export enum EquipmentStatus {
+  ISSUED = 'ISSUED',
+  RETURNED = 'RETURNED',
+  DAMAGED = 'DAMAGED',
+  LOST = 'LOST',
+}
+
+export enum BillingUnit {
+  PER_GUARD_PER_MONTH = 'PER_GUARD_PER_MONTH',
+  PER_GUARD_PER_SHIFT = 'PER_GUARD_PER_SHIFT',
+  FIXED_MONTHLY = 'FIXED_MONTHLY',
+}
+
