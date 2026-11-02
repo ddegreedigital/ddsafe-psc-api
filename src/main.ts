@@ -1,0 +1,88 @@
+import { NestFactory } from '@nestjs/core';
+import { Logger, ValidationPipe } from '@nestjs/common';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import { AppModule } from './app.module';
+import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+
+async function bootstrap() {
+  const logger = new Logger('Bootstrap');
+  const app = await NestFactory.create(AppModule);
+
+  // Global Prefix
+  const globalPrefix = process.env.API_PREFIX || 'api/v1';
+  app.setGlobalPrefix(globalPrefix);
+
+  // CORS for Frontend Dev
+  app.enableCors({
+    origin: true,
+    credentials: true,
+  });
+
+  // Global Validation Pipe
+  app.useGlobalPipes(
+    new ValidationPipe({
+      whitelist: true,
+      forbidNonWhitelisted: true,
+      transform: true,
+      transformOptions: {
+        enableImplicitConversion: true,
+      },
+    }),
+  );
+
+  // Global Exception Filter
+  app.useGlobalFilters(new AllExceptionsFilter());
+
+  // Swagger (OpenAPI 3.0) Setup for Frontend Devs
+  const config = new DocumentBuilder()
+    .setTitle('DDSafe PSC Multi-Site Platform API')
+    .setDescription(
+      'Backend REST API for Private Security Companies (PSCs) managing multi-estate security contracts, guards, shifts, deployments, incidents, audits, and billing.',
+    )
+    .setVersion('1.0.0')
+    .addBearerAuth(
+      {
+        type: 'http',
+        scheme: 'bearer',
+        bearerFormat: 'JWT',
+        description: 'Enter your JWT token to authorize requests',
+      },
+      'bearer',
+    )
+    .addTag('Health', 'Service health check endpoints')
+    .addTag('PSC Company & Activation', 'Company registration, CAC/NSCDC verification, multi-site eligibility and product activation (Steps 1-3)')
+    .addTag('Guard Workforce', 'Guard profiles, self-onboarding, licence compliance, training, equipment, scorecards, and deployment eligibility (Step 4)')
+    .addTag('Service Catalog', 'Service categories and pricing models that drive estate contract fees (Step 5, line 163)')
+    .addTag('Contracts & Billing', 'Estate contracts, SLAs, headcount, renewal, and termination with instant grant revocation (Steps 5 & 17)')
+    .addTag('Site Onboarding', 'Estate deployment configuration: security posts, headcount per shift, patrol checkpoints, and escalation protocols (Step 6)')
+    .addTag('Master Roster', 'Shift scheduling, guard allocation, collision/double-booking detection, and roster publishing (Step 9)')
+    .addTag('Incidents & SOS', 'Security incident logging, emergency SOS distress response, and backup dispatch coordination (Step 12)')
+    .addTag('Standby Pool', 'Standby guard pool querying and rapid replacement dispatch for uncovered shifts (Step 13)')
+    .addTag('Site Audits', 'Physical security inspection findings, evidence photos, and corrective action item tracking (Step 14)')
+    .addTag('Client Portal / Service Report', 'Isolated estate client performance reports, SLA compliance formulas, and publication (Step 15)')
+    .addTag('PSC Access Management', 'Estate Admin grants, scopes, expiry, and instant revocation (Steps 7 & 18)')
+    .addTag('Client Portfolio', 'Authorized estates and operational status based strictly on active grants (Step 8)')
+    .addTag('Cross-Estate Ops (Supreme Guard)', 'Cross-estate operations console across all authorized estates (Step 11)')
+    .build();
+
+  const document = SwaggerModule.createDocument(app, config);
+  SwaggerModule.setup('api/docs', app, document, {
+    swaggerOptions: {
+      persistAuthorization: true,
+      displayRequestDuration: true,
+      docExpansion: 'list',
+    },
+    jsonDocumentUrl: 'api/docs-json',
+  });
+
+  const port = process.env.PORT || 5000;
+  await app.listen(port);
+
+  logger.log(`========================================================================`);
+  logger.log(`🚀 DDSafe PSC Backend is running on: http://localhost:${port}/${globalPrefix}`);
+  logger.log(`📚 Interactive Swagger UI for FE team: http://localhost:${port}/api/docs`);
+  logger.log(`📄 Raw OpenAPI JSON spec for FE client generation: http://localhost:${port}/api/docs-json`);
+  logger.log(`========================================================================`);
+}
+
+bootstrap();
