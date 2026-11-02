@@ -1,0 +1,35 @@
+export type InvoiceStatus = 'DRAFT' | 'ISSUED' | 'PAID' | 'OVERDUE' | 'CANCELLED';
+
+export interface InvoiceLineItem {
+  description: string;
+  quantity: number;
+  unitPrice: number;
+  totalAmount: number;
+}
+
+export interface Invoice {
+  id: string;
+  pscId: string;
+  estateId: string;
+  estateName: string;
+  contractId: string;
+  contractReference: string;
+  invoiceNumber: string;
+  billingPeriod: string; // e.g. "2026-11"
+  lineItems: InvoiceLineItem[];
+  subtotal: number;
+  taxAmount: number; // e.g. 7.5% VAT
+  adjustmentAmount: number;
+  totalAmount: number;
+  paidAmount: number;
+  balanceDue: number;
+  currency: string;
+  dueDate: Date;
+  status: InvoiceStatus;
+  paymentMethod?: string;
+  paymentReference?: string;
+  paidAt?: Date;
+  issuedAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
