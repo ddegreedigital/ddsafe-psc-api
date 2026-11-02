@@ -1,0 +1,446 @@
+import {
+  BadRequestException,
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import {
+  GuardProfile,
+  EquipmentRecord,
+  TrainingRecord,
+  ScorecardRecord,
+} from '../interfaces/guard.interface';
+import { CreateGuardDto } from '../dto/create-guard.dto';
+import { GuardSelfOnboardDto } from '../dto/guard-self-onboard.dto';
+import { IssueEquipmentDto, ReturnEquipmentDto } from '../dto/record-equipment.dto';
+import { RecordTrainingDto } from '../dto/record-training.dto';
+import { RecordScorecardDto } from '../dto/record-scorecard.dto';
+import { QueryGuardDto } from '../dto/query-guard.dto';
+import {
+  EmploymentStatus,
+  EquipmentStatus,
+  VettingStatus,
+} from '../../../common/enums/status.enum';
+
+@Injectable()
+export class WorkforceService {
+  // In-memory store; will be backed by Hub/PSC DB schema
+  private guards: Map<string, GuardProfile> = new Map();
+
+  constructor() {
+    // Seed initial guards for development and FE inspection
+    const defaultPscId = 'psc-secureforce-001';
+    const seedGuard1: GuardProfile = {
+      id: 'guard-001',
+      pscId: defaultPscId,
+      firstName: 'Emeka',
+      lastName: 'Okafor',
+      employeeReferenceNumber: 'EMP-SF-0042',
+      phone: '+2348022223333',
+      email: 'emeka.okafor@example.com',
+      address: 'Block 4, Flat 2, Agege, Lagos',
+      employmentStatus: EmploymentStatus.ACTIVE,
+      vettingStatus: VettingStatus.VETTED,
+      guarantor: {
+        fullName: 'Alhaji Musa Bello',
+        phone: '+2348033334444',
+        email: 'musa.bello@example.com',
+        address: '12 Airport Road, Ikeja, Lagos',
+        relationship: 'Uncle',
+      },
+      licence: {
+        licenceNumber: 'NSCDC/GRD/2023/45892',
+        issuingAuthority: 'NSCDC',
+        issueDate: new Date('2023-01-15'),
+        expiryDate: new Date(Date.now() + 180 * 24 * 60 * 60 * 1000), // Valid for 6 months
+        documentUrl: 'https://cdn.ddsafe.ng/licences/grd-45892.pdf',
+      },
+      trainings: [
+        {
+          id: 'tr-01',
+          courseTitle: 'Perimeter Security & Access Control',
+          institution: 'DDSafe Academy',
+          certificationDate: new Date('2024-03-10'),
+          expiryDate: new Date('2026-03-10'),
+        },
+      ],
+      equipment: [
+        {
+          id: 'eq-01',
+          itemName: 'Motorola Walkie-Talkie',
+          serialNumber: 'SN-RAD-8812',
+          dateIssued: new Date('2026-01-10'),
+          status: EquipmentStatus.ISSUED,
+        },
+      ],
+      deploymentHistory: [
+        {
+          id: 'dep-01',
+          estateId: 'estate-oderasafe',
+          estateName: 'OderaSafe Estate',
+          siteName: 'Main Gate',
+          postName: 'North Gate Post',
+          startDate: new Date('2026-02-01'),
+        },
+      ],
+      scorecards: [
+        {
+          id: 'sc-01',
+          reviewPeriod: '2026-Q3',
+          rating: 4.8,
+          attendanceScorePercent: 99.0,
+          incidentHandlingScorePercent: 96.0,
+          reviewerName: 'Operations Lead',
+          createdAt: new Date(),
+        },
+      ],
+      payroll: {
+        basicSalary: 85000,
+        allowances: 15000,
+        bankName: 'First Bank of Nigeria',
+        accountNumber: '3098765432',
+        accountName: 'Emeka Sunday Okafor',
+      },
+      isEligibleForDeployment: true,
+      ineligibilityReasons: [],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    // Seed a second guard with an expired licence to showcase the eligibility engine
+    const seedGuard2: GuardProfile = {
+      id: 'guard-002',
+      pscId: defaultPscId,
+      firstName: 'Sunday',
+      lastName: 'Balogun',
+      employeeReferenceNumber: 'EMP-SF-0043',
+      phone: '+2348077778888',
+      email: 'sunday.balogun@example.com',
+      address: '22 Ikorodu Road, Lagos',
+      employmentStatus: EmploymentStatus.ACTIVE,
+      vettingStatus: VettingStatus.PENDING_VETTING,
+      guarantor: {
+        fullName: 'Mrs Funke Balogun',
+        phone: '+2348099990000',
+        address: '22 Ikorodu Road, Lagos',
+        relationship: 'Mother',
+      },
+      licence: {
+        licenceNumber: 'NSCDC/GRD/2021/11029',
+        issuingAuthority: 'NSCDC',
+        issueDate: new Date('2021-01-01'),
+        expiryDate: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000), // Expired 30 days ago
+      },
+      trainings: [],
+      equipment: [],
+      deploymentHistory: [],
+      scorecards: [],
+      isEligibleForDeployment: false,
+      ineligibilityReasons: [
+        'Security licence has expired on ' + new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toDateString(),
+        'Background vetting is still PENDING_VETTING',
+      ],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    this.guards.set(seedGuard1.id, seedGuard1);
+    this.guards.set(seedGuard2.id, seedGuard2);
+  }
+
+  /**
+   * Deployment eligibility engine:
+   * Enforces rules from lines 136-140 of ddsafe-PSC.txt.
+   */
+  evaluateDeploymentEligibility(
+    employmentStatus: EmploymentStatus,
+    vettingStatus: VettingStatus,
+    licenceExpiryDate: Date,
+  ): { isEligible: boolean; reasons: string[] } {
+    const reasons: string[] = [];
+    const now = new Date();
+
+    if (employmentStatus !== EmploymentStatus.ACTIVE) {
+      reasons.push(`Employment status is ${employmentStatus} (must be ACTIVE)`);
+    }
+
+    if (vettingStatus !== VettingStatus.VETTED) {
+      reasons.push(`Background vetting status is ${vettingStatus} (must be VETTED)`);
+    }
+
+    if (!licenceExpiryDate || new Date(licenceExpiryDate) <= now) {
+      reasons.push(
+        `Security licence is missing or expired (Expiry: ${
+          licenceExpiryDate ? new Date(licenceExpiryDate).toISOString().split('T')[0] : 'None'
+        })`,
+      );
+    }
+
+    return {
+      isEligible: reasons.length === 0,
+      reasons,
+    };
+  }
+
+  async createGuard(pscId: string, dto: CreateGuardDto): Promise<GuardProfile> {
+    // 1. Prevent duplicate employee reference, phone, or email
+    for (const g of this.guards.values()) {
+      if (g.pscId === pscId) {
+        if (g.employeeReferenceNumber === dto.employeeReferenceNumber) {
+          throw new ConflictException(
+            `Guard with employee reference number ${dto.employeeReferenceNumber} already exists`,
+          );
+        }
+        if (g.phone === dto.phone) {
+          throw new ConflictException(`Guard with phone number ${dto.phone} already exists`);
+        }
+        if (dto.email && g.email && g.email.toLowerCase() === dto.email.toLowerCase()) {
+          throw new ConflictException(`Guard with email ${dto.email} already exists`);
+        }
+      }
+    }
+
+    const employmentStatus = dto.employmentStatus || EmploymentStatus.ACTIVE;
+    const vettingStatus = dto.vettingStatus || VettingStatus.VETTED;
+    const licenceExpiryDate = new Date(dto.licence.expiryDate);
+
+    const eligibility = this.evaluateDeploymentEligibility(
+      employmentStatus,
+      vettingStatus,
+      licenceExpiryDate,
+    );
+
+    const id = `guard-${Date.now()}`;
+    const newGuard: GuardProfile = {
+      id,
+      pscId,
+      firstName: dto.firstName,
+      lastName: dto.lastName,
+      employeeReferenceNumber: dto.employeeReferenceNumber,
+      phone: dto.phone,
+      email: dto.email,
+      address: dto.address,
+      employmentStatus,
+      vettingStatus,
+      guarantor: dto.guarantor,
+      licence: {
+        licenceNumber: dto.licence.licenceNumber,
+        issuingAuthority: dto.licence.issuingAuthority,
+        issueDate: new Date(dto.licence.issueDate),
+        expiryDate: licenceExpiryDate,
+        documentUrl: dto.licence.documentUrl,
+      },
+      trainings: [],
+      equipment: [],
+      deploymentHistory: [],
+      scorecards: [],
+      payroll: dto.payroll,
+      isEligibleForDeployment: eligibility.isEligible,
+      ineligibilityReasons: eligibility.reasons,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    this.guards.set(id, newGuard);
+    return newGuard;
+  }
+
+  async selfOnboard(pscId: string, dto: GuardSelfOnboardDto): Promise<GuardProfile> {
+    // Basic verification of invite code
+    if (!dto.inviteToken.startsWith('INV-')) {
+      throw new BadRequestException('Invalid or expired guard onboarding invite token');
+    }
+
+    const employeeRef = `EMP-${Date.now().toString().slice(-6)}`;
+    const employmentStatus = EmploymentStatus.PROBATION;
+    const vettingStatus = VettingStatus.PENDING_VETTING;
+    const licenceExpiryDate = new Date(dto.licence.expiryDate);
+
+    const eligibility = this.evaluateDeploymentEligibility(
+      employmentStatus,
+      vettingStatus,
+      licenceExpiryDate,
+    );
+
+    const id = `guard-${Date.now()}`;
+    const newGuard: GuardProfile = {
+      id,
+      pscId,
+      firstName: dto.firstName,
+      lastName: dto.lastName,
+      employeeReferenceNumber: employeeRef,
+      phone: dto.phone,
+      email: dto.email,
+      address: dto.address,
+      employmentStatus,
+      vettingStatus,
+      guarantor: dto.guarantor,
+      licence: {
+        licenceNumber: dto.licence.licenceNumber,
+        issuingAuthority: dto.licence.issuingAuthority,
+        issueDate: new Date(dto.licence.issueDate),
+        expiryDate: licenceExpiryDate,
+      },
+      trainings: [],
+      equipment: [],
+      deploymentHistory: [],
+      scorecards: [],
+      isEligibleForDeployment: eligibility.isEligible,
+      ineligibilityReasons: eligibility.reasons,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    this.guards.set(id, newGuard);
+    return newGuard;
+  }
+
+  async listGuards(
+    pscId: string,
+    query: Partial<QueryGuardDto> = {},
+  ): Promise<{ guards: GuardProfile[]; total: number; page: number; limit: number }> {
+    let list = Array.from(this.guards.values()).filter((g) => g.pscId === pscId);
+
+    // Filter by employment status
+    if (query.employmentStatus) {
+      list = list.filter((g) => g.employmentStatus === query.employmentStatus);
+    }
+
+    // Filter by vetting status
+    if (query.vettingStatus) {
+      list = list.filter((g) => g.vettingStatus === query.vettingStatus);
+    }
+
+    // Filter by deployment eligibility
+    if (query.isEligibleForDeployment !== undefined) {
+      list = list.filter((g) => g.isEligibleForDeployment === query.isEligibleForDeployment);
+    }
+
+    // Search query
+    if (query.search) {
+      const q = query.search.toLowerCase();
+      list = list.filter(
+        (g) =>
+          g.firstName.toLowerCase().includes(q) ||
+          g.lastName.toLowerCase().includes(q) ||
+          g.employeeReferenceNumber.toLowerCase().includes(q) ||
+          g.phone.includes(q),
+      );
+    }
+
+    const total = list.length;
+    const page = query.page || 1;
+    const limit = query.limit || 20;
+    const skip = (page - 1) * limit;
+    const paginated = list.slice(skip, skip + limit);
+
+    return { guards: paginated, total, page, limit };
+  }
+
+  async findById(pscId: string, guardId: string): Promise<GuardProfile> {
+    const guard = this.guards.get(guardId);
+    if (!guard || guard.pscId !== pscId) {
+      throw new NotFoundException(`Guard with ID ${guardId} not found in this PSC`);
+    }
+    return guard;
+  }
+
+  async issueEquipment(
+    pscId: string,
+    guardId: string,
+    dto: IssueEquipmentDto,
+  ): Promise<GuardProfile> {
+    const guard = await this.findById(pscId, guardId);
+
+    const record: EquipmentRecord = {
+      id: `eq-${Date.now()}`,
+      itemName: dto.itemName,
+      serialNumber: dto.serialNumber,
+      dateIssued: new Date(dto.dateIssued),
+      status: EquipmentStatus.ISSUED,
+      notes: dto.notes,
+    };
+
+    guard.equipment.push(record);
+    guard.updatedAt = new Date();
+    this.guards.set(guardId, guard);
+    return guard;
+  }
+
+  async returnEquipment(
+    pscId: string,
+    guardId: string,
+    equipmentId: string,
+    dto: ReturnEquipmentDto,
+  ): Promise<GuardProfile> {
+    const guard = await this.findById(pscId, guardId);
+    const equip = guard.equipment.find((e) => e.id === equipmentId);
+
+    if (!equip) {
+      throw new NotFoundException(`Equipment with ID ${equipmentId} not assigned to this guard`);
+    }
+
+    equip.status = dto.status;
+    equip.dateReturned = new Date(dto.dateReturned);
+    if (dto.notes) {
+      equip.notes = equip.notes ? `${equip.notes} | ${dto.notes}` : dto.notes;
+    }
+
+    guard.updatedAt = new Date();
+    this.guards.set(guardId, guard);
+    return guard;
+  }
+
+  async addTraining(
+    pscId: string,
+    guardId: string,
+    dto: RecordTrainingDto,
+  ): Promise<GuardProfile> {
+    const guard = await this.findById(pscId, guardId);
+
+    const training: TrainingRecord = {
+      id: `tr-${Date.now()}`,
+      courseTitle: dto.courseTitle,
+      institution: dto.institution,
+      certificationDate: new Date(dto.certificationDate),
+      expiryDate: dto.expiryDate ? new Date(dto.expiryDate) : undefined,
+      certificateUrl: dto.certificateUrl,
+    };
+
+    guard.trainings.push(training);
+    guard.updatedAt = new Date();
+    this.guards.set(guardId, guard);
+    return guard;
+  }
+
+  async addScorecard(
+    pscId: string,
+    guardId: string,
+    dto: RecordScorecardDto,
+  ): Promise<GuardProfile> {
+    const guard = await this.findById(pscId, guardId);
+
+    const scorecard: ScorecardRecord = {
+      id: `sc-${Date.now()}`,
+      reviewPeriod: dto.reviewPeriod,
+      rating: dto.rating,
+      attendanceScorePercent: dto.attendanceScorePercent,
+      incidentHandlingScorePercent: dto.incidentHandlingScorePercent,
+      comments: dto.comments,
+      reviewerName: dto.reviewerName,
+      createdAt: new Date(),
+    };
+
+    guard.scorecards.push(scorecard);
+    guard.updatedAt = new Date();
+    this.guards.set(guardId, guard);
+    return guard;
+  }
+
+  async getIneligibleGuardsReport(pscId: string): Promise<GuardProfile[]> {
+    const list = Array.from(this.guards.values()).filter(
+      (g) => g.pscId === pscId && !g.isEligibleForDeployment,
+    );
+    return list;
+  }
+}
