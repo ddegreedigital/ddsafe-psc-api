@@ -205,7 +205,46 @@ export class RosterService {
     };
   }
 
+  private mapFromDb(db: any): ShiftAssignment {
+    return {
+      id: db.id,
+      pscId: db.pscId,
+      estateId: db.estateId,
+      siteId: db.siteId,
+      contractId: db.contractId,
+      postId: db.postId,
+      postName: db.postName,
+      guardId: db.guardId,
+      guardName: `Guard ${db.guardId}`,
+      shiftStartTime: db.shiftStartTime,
+      shiftEndTime: db.shiftEndTime,
+      assignmentStatus: (db.shiftStatus as AssignmentStatus) || AssignmentStatus.SCHEDULED,
+      isPublished: true,
+      createdBy: 'supreme.guard@secureforce.ng',
+      modifiedBy: 'supreme.guard@secureforce.ng',
+      createdAt: db.createdAt,
+      updatedAt: db.updatedAt,
+    };
+  }
+
   async listAssignments(pscId: string, query: QueryRosterDto): Promise<ShiftAssignment[]> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const where: any = { pscId };
+        if (query.estateId) where.estateId = query.estateId;
+        if (query.guardId) where.guardId = query.guardId;
+        const dbShifts = await this.prisma.pscRosterShift.findMany({
+          where,
+          orderBy: { shiftStartTime: 'asc' },
+        });
+        if (dbShifts.length > 0) {
+          return dbShifts.map((s) => this.mapFromDb(s));
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
     let list = Array.from(this.assignments.values()).filter((a) => a.pscId === pscId);
 
     if (query.estateId) {
@@ -229,6 +268,19 @@ export class RosterService {
   }
 
   async findById(pscId: string, assignmentId: string): Promise<ShiftAssignment> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const dbShift = await this.prisma.pscRosterShift.findFirst({
+          where: { id: assignmentId, pscId },
+        });
+        if (dbShift) {
+          return this.mapFromDb(dbShift);
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
     const assignment = this.assignments.get(assignmentId);
     if (!assignment || assignment.pscId !== pscId) {
       throw new NotFoundException(`Shift assignment with ID ${assignmentId} not found`);

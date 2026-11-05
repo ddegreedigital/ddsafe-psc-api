@@ -9,7 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../common/prisma/prisma.service';
-import { Invoice, InvoiceLineItem } from '../interfaces/invoice.interface';
+import { Invoice, InvoiceLineItem, InvoiceStatus } from '../interfaces/invoice.interface';
 import { GenerateInvoiceDto, RecordPaymentDto } from '../dto/invoice.dto';
 import { ContractsService } from '../../contracts/services/contracts.service';
 import { PaystackService } from './paystack.service';
@@ -229,7 +229,66 @@ export class BillingService {
     return invoice;
   }
 
+  private mapFromDb(db: any): Invoice {
+    const subtotal = Number(db.subtotal) || 0;
+    const taxAmount = Number(db.taxAmount) || 0;
+    const totalAmount = Number(db.totalAmount) || 0;
+    const paidAmount = db.status === 'PAID' ? totalAmount : 0;
+    const balanceDue = totalAmount - paidAmount;
+
+    return {
+      id: db.id,
+      pscId: db.pscId,
+      estateId: db.estateId,
+      estateName:
+        db.estateId === 'estate-oderasafe' ? 'OderaSafe Estate' : `Estate ${db.estateId}`,
+      contractId: db.contractId,
+      contractReference: 'CNT-ODERA-2026-001',
+      invoiceNumber: db.invoiceNumber,
+      billingPeriod: db.billingPeriod,
+      dueDate: db.dueDate,
+      lineItems: [
+        {
+          description: `Contract Services for ${db.billingPeriod}`,
+          quantity: 1,
+          unitPrice: subtotal,
+          totalAmount: subtotal,
+        },
+      ],
+      subtotal,
+      taxAmount,
+      adjustmentAmount: 0,
+      totalAmount,
+      paidAmount,
+      balanceDue,
+      currency: 'NGN',
+      status: db.status as InvoiceStatus,
+      paidAt: db.paidAt || undefined,
+      paymentReference: db.paymentReference || undefined,
+      paymentMethod: db.paymentMethod || undefined,
+      issuedAt: db.createdAt,
+      createdAt: db.createdAt,
+      updatedAt: db.updatedAt,
+    };
+  }
+
   async listInvoices(pscId: string, estateId?: string): Promise<Invoice[]> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const where: any = { pscId };
+        if (estateId) where.estateId = estateId;
+        const dbList = await this.prisma.pscInvoice.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+        });
+        if (dbList.length > 0) {
+          return dbList.map((inv) => this.invoices.get(inv.id) || this.mapFromDb(inv));
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
     let list = Array.from(this.invoices.values()).filter((i) => i.pscId === pscId);
     if (estateId) {
       list = list.filter((i) => i.estateId === estateId);
@@ -240,11 +299,27 @@ export class BillingService {
   }
 
   async findById(pscId: string, invoiceId: string): Promise<Invoice> {
-    const invoice = this.invoices.get(invoiceId);
-    if (!invoice || invoice.pscId !== pscId) {
-      throw new NotFoundException(`Invoice with ID ${invoiceId} not found`);
+    const cached = this.invoices.get(invoiceId);
+    if (cached && cached.pscId === pscId) {
+      return cached;
     }
-    return invoice;
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        const dbInv = await this.prisma.pscInvoice.findFirst({
+          where: { id: invoiceId, pscId },
+        });
+        if (dbInv) {
+          const mapped = this.mapFromDb(dbInv);
+          this.invoices.set(mapped.id, mapped);
+          return mapped;
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
+    throw new NotFoundException(`Invoice with ID ${invoiceId} not found`);
   }
 
   // =========================================================================

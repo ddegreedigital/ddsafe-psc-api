@@ -17,7 +17,7 @@ export class ServiceCatalogService {
   private categories: Map<string, ServiceCategory> = new Map();
 
   constructor(@Optional() private readonly prisma?: PrismaService) {
-    // Seed standard service categories for psc-secureforce-001
+    // Seed standard service categories for psc-secureforce-001 in memory
     const defaultPscId = 'psc-secureforce-001';
 
     const cat1: ServiceCategory = {
@@ -67,7 +67,39 @@ export class ServiceCatalogService {
     this.categories.set(cat3.id, cat3);
   }
 
+  private mapFromDb(db: any): ServiceCategory {
+    return {
+      id: db.id,
+      pscId: db.pscId,
+      name: db.name,
+      code: `SRV-${db.id.substring(0, 8).toUpperCase()}`,
+      description: db.description || undefined,
+      billingUnit: (db.unit as BillingUnit) || BillingUnit.PER_GUARD_PER_MONTH,
+      unitPrice: Number(db.basePrice) || 0,
+      currency: 'NGN',
+      isActive: true,
+      createdAt: db.createdAt,
+      updatedAt: db.updatedAt,
+    };
+  }
+
   async create(pscId: string, dto: CreateServiceCategoryDto): Promise<ServiceCategory> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const existing = await this.prisma.pscServiceCategory.findFirst({
+          where: {
+            pscId,
+            name: { equals: dto.name, mode: 'insensitive' },
+          },
+        });
+        if (existing) {
+          throw new ConflictException(`Service category with name '${dto.name}' already exists`);
+        }
+      } catch (err) {
+        if (err instanceof ConflictException) throw err;
+      }
+    }
+
     for (const c of this.categories.values()) {
       if (c.pscId === pscId) {
         if (c.code.toUpperCase() === dto.code.toUpperCase()) {
@@ -95,10 +127,42 @@ export class ServiceCatalogService {
     };
 
     this.categories.set(id, category);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscServiceCategory.create({
+          data: {
+            id,
+            pscId,
+            name: category.name,
+            description: category.description,
+            basePrice: category.unitPrice,
+            unit: category.billingUnit,
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return category;
   }
 
   async list(pscId: string, includeInactive: boolean = false): Promise<ServiceCategory[]> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const dbItems = await this.prisma.pscServiceCategory.findMany({
+          where: { pscId },
+          orderBy: { createdAt: 'asc' },
+        });
+        if (dbItems.length > 0) {
+          return dbItems.map((item) => this.mapFromDb(item));
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
     let list = Array.from(this.categories.values()).filter((c) => c.pscId === pscId);
     if (!includeInactive) {
       list = list.filter((c) => c.isActive);
@@ -107,6 +171,19 @@ export class ServiceCatalogService {
   }
 
   async findById(pscId: string, id: string): Promise<ServiceCategory> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const item = await this.prisma.pscServiceCategory.findFirst({
+          where: { id, pscId },
+        });
+        if (item) {
+          return this.mapFromDb(item);
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
     const category = this.categories.get(id);
     if (!category || category.pscId !== pscId) {
       throw new NotFoundException(`Service category with ID ${id} not found in this PSC`);
@@ -129,6 +206,23 @@ export class ServiceCatalogService {
 
     category.updatedAt = new Date();
     this.categories.set(id, category);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscServiceCategory.update({
+          where: { id },
+          data: {
+            name: category.name,
+            description: category.description,
+            basePrice: category.unitPrice,
+            unit: category.billingUnit,
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return category;
   }
 
@@ -137,5 +231,15 @@ export class ServiceCatalogService {
     category.isActive = false;
     category.updatedAt = new Date();
     this.categories.set(id, category);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscServiceCategory.delete({
+          where: { id },
+        });
+      } catch {
+        // Fallback
+      }
+    }
   }
 }

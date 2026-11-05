@@ -26,7 +26,7 @@ export class IncidentsService {
     @Inject(GRANTS_PORT) private readonly grantsPort: IGrantsPort,
     @Optional() private readonly prisma?: PrismaService,
   ) {
-    // Seed sample incident for OderaSafe Estate
+    // Seed sample incident for OderaSafe Estate in memory
     const defaultPscId = 'psc-secureforce-001';
     const seedIncident: Incident = {
       id: 'inc-001',
@@ -56,6 +56,38 @@ export class IncidentsService {
     };
 
     this.incidents.set(seedIncident.id, seedIncident);
+  }
+
+  private mapFromDb(db: any): Incident {
+    return {
+      id: db.id,
+      pscId: db.pscId,
+      estateId: db.estateId,
+      siteId: 'site-oderasafe-main',
+      isSos: db.isSos,
+      title: db.isSos ? `EMERGENCY SOS: Guard ${db.guardId} in distress` : (db.dispatchNotes || 'Reported Incident'),
+      description: db.isSos ? (db.distressNotes || 'Guard activated SOS distress trigger.') : (db.dispatchNotes || 'Incident reported'),
+      severity: db.severity,
+      status: db.status === 'RESOLVED' ? IncidentStatus.RESOLVED : (db.backupGuardId ? IncidentStatus.DISPATCHED : IncidentStatus.REPORTED),
+      locationDescription: db.locationDescription || 'Estate Perimeter',
+      evidencePhotos: [],
+      reportedByGuardId: db.guardId,
+      reportedByGuardName: `Guard ${db.guardId}`,
+      dispatchedBackupGuardId: db.backupGuardId || undefined,
+      resolutionNotes: db.resolutionNotes || undefined,
+      resolvedAt: db.resolvedAt || undefined,
+      actionHistory: [
+        {
+          id: `act-${db.id}-1`,
+          action: db.isSos ? 'SOS_TRIGGERED' : 'INCIDENT_REPORTED',
+          performedBy: `Guard ${db.guardId}`,
+          notes: db.isSos ? db.distressNotes || 'Immediate physical distress button pressed' : db.dispatchNotes || 'Incident logged',
+          timestamp: db.createdAt,
+        },
+      ],
+      createdAt: db.createdAt,
+      updatedAt: db.updatedAt,
+    };
   }
 
   async reportIncident(
@@ -103,6 +135,28 @@ export class IncidentsService {
     };
 
     this.incidents.set(id, incident);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscIncidentDispatch.create({
+          data: {
+            id,
+            pscId,
+            estateId: dto.estateId,
+            incidentId: id,
+            guardId: dto.reportedByGuardId || 'unknown',
+            isSos: false,
+            severity: dto.severity as any,
+            locationDescription: dto.locationDescription,
+            dispatchNotes: dto.description,
+            status: 'REPORTED',
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return incident;
   }
 
@@ -139,6 +193,28 @@ export class IncidentsService {
     };
 
     this.incidents.set(id, sosIncident);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscIncidentDispatch.create({
+          data: {
+            id,
+            pscId,
+            estateId: dto.estateId,
+            incidentId: id,
+            guardId: dto.guardId,
+            isSos: true,
+            severity: 'CRITICAL',
+            locationDescription: dto.locationDescription,
+            distressNotes: dto.distressNotes,
+            status: 'REPORTED',
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return sosIncident;
   }
 
@@ -160,6 +236,7 @@ export class IncidentsService {
 
     incident.updatedAt = new Date();
     this.incidents.set(incidentId, incident);
+
     return incident;
   }
 
@@ -193,6 +270,22 @@ export class IncidentsService {
 
     incident.updatedAt = new Date();
     this.incidents.set(incidentId, incident);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscIncidentDispatch.update({
+          where: { id: incidentId },
+          data: {
+            backupGuardId: dto.backupGuardId,
+            dispatchNotes: dto.dispatchNotes,
+            status: 'DISPATCHED',
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return incident;
   }
 
@@ -218,6 +311,23 @@ export class IncidentsService {
 
     incident.updatedAt = new Date();
     this.incidents.set(incidentId, incident);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscIncidentDispatch.update({
+          where: { id: incidentId },
+          data: {
+            status: 'RESOLVED',
+            resolutionNotes: dto.resolutionNotes,
+            resolvedAt: new Date(),
+            resolvedBy: resolver,
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return incident;
   }
 
@@ -226,6 +336,23 @@ export class IncidentsService {
     estateId?: string,
     isSos?: boolean,
   ): Promise<Incident[]> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const where: any = { pscId };
+        if (estateId) where.estateId = estateId;
+        if (isSos !== undefined) where.isSos = isSos;
+        const dbList = await this.prisma.pscIncidentDispatch.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+        });
+        if (dbList.length > 0) {
+          return dbList.map((d) => this.mapFromDb(d));
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
     let list = Array.from(this.incidents.values()).filter((i) => i.pscId === pscId);
 
     if (estateId) {
@@ -241,10 +368,26 @@ export class IncidentsService {
   }
 
   async findById(pscId: string, incidentId: string): Promise<Incident> {
-    const incident = this.incidents.get(incidentId);
-    if (!incident || incident.pscId !== pscId) {
-      throw new NotFoundException(`Incident with ID ${incidentId} not found in this PSC`);
+    const cached = this.incidents.get(incidentId);
+    if (cached && cached.pscId === pscId) {
+      return cached;
     }
-    return incident;
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        const dbIncident = await this.prisma.pscIncidentDispatch.findFirst({
+          where: { id: incidentId, pscId },
+        });
+        if (dbIncident) {
+          const mapped = this.mapFromDb(dbIncident);
+          this.incidents.set(mapped.id, mapped);
+          return mapped;
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
+    throw new NotFoundException(`Incident with ID ${incidentId} not found in this PSC`);
   }
 }

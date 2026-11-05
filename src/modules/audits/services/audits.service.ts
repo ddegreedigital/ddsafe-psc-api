@@ -103,7 +103,42 @@ export class AuditsService {
     return audit;
   }
 
+  private mapFromDb(db: any): SiteAudit {
+    return {
+      id: db.id,
+      pscId: db.pscId,
+      estateId: db.estateId,
+      siteId: db.siteId,
+      auditPeriod: db.auditPeriod,
+      auditorName: 'PSC Quality Assurance Inspector',
+      attendanceScorePercent: Number(db.attendanceScorePercent),
+      patrolComplianceScorePercent: Number(db.patrolComplianceScorePercent),
+      findings: db.findings,
+      evidencePhotoUrls: [],
+      outcome: db.outcome as any,
+      correctiveActions: (db.correctiveActions as any) || [],
+      createdAt: db.createdAt,
+      updatedAt: db.createdAt,
+    };
+  }
+
   async listAudits(pscId: string, estateId?: string): Promise<SiteAudit[]> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const where: any = { pscId };
+        if (estateId) where.estateId = estateId;
+        const dbAudits = await this.prisma.pscAudit.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+        });
+        if (dbAudits.length > 0) {
+          return dbAudits.map((a) => this.audits.get(a.id) || this.mapFromDb(a));
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
     let list = Array.from(this.audits.values()).filter((a) => a.pscId === pscId);
     if (estateId) {
       list = list.filter((a) => a.estateId === estateId);
@@ -112,11 +147,27 @@ export class AuditsService {
   }
 
   async findById(pscId: string, auditId: string): Promise<SiteAudit> {
-    const audit = this.audits.get(auditId);
-    if (!audit || audit.pscId !== pscId) {
-      throw new NotFoundException(`Audit with ID ${auditId} not found in this PSC`);
+    const cached = this.audits.get(auditId);
+    if (cached && cached.pscId === pscId) {
+      return cached;
     }
-    return audit;
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        const dbAudit = await this.prisma.pscAudit.findFirst({
+          where: { id: auditId, pscId },
+        });
+        if (dbAudit) {
+          const mapped = this.mapFromDb(dbAudit);
+          this.audits.set(mapped.id, mapped);
+          return mapped;
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
+    throw new NotFoundException(`Audit with ID ${auditId} not found in this PSC`);
   }
 
   async updateActionItem(

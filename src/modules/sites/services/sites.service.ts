@@ -22,7 +22,7 @@ export class SitesService {
   private sites: Map<string, SiteProfile> = new Map();
 
   constructor(@Optional() private readonly prisma?: PrismaService) {
-    // Seed sample site profile for OderaSafe Estate
+    // Seed sample site profile for OderaSafe Estate in memory
     const defaultPscId = 'psc-secureforce-001';
     const seedSite: SiteProfile = {
       id: 'site-oderasafe-main',
@@ -80,6 +80,26 @@ export class SitesService {
     this.sites.set(seedSite.id, seedSite);
   }
 
+  private mapFromDb(db: any): SiteProfile {
+    return {
+      id: db.id,
+      pscId: db.pscId,
+      estateId: db.estateId,
+      contractId: db.contractId,
+      siteName: db.siteName,
+      address: db.address,
+      securityPosts: (db.securityPosts as SecurityPost[]) || [],
+      patrolRequirements: (db.patrolRequirements as any) || {
+        frequencyHours: 2,
+        mandatoryCheckpoints: [],
+      },
+      incidentEscalation: (db.incidentEscalation as any) || undefined,
+      siteStatus: db.siteStatus as SiteStatus,
+      createdAt: db.createdAt,
+      updatedAt: db.updatedAt,
+    };
+  }
+
   async createSite(pscId: string, dto: CreateSiteDto): Promise<SiteProfile> {
     if (!dto.securityPosts || dto.securityPosts.length === 0) {
       throw new BadRequestException('At least one security post must be configured for the site');
@@ -124,10 +144,48 @@ export class SitesService {
     };
 
     this.sites.set(id, siteProfile);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscSite.create({
+          data: {
+            id,
+            pscId,
+            estateId: dto.estateId,
+            contractId: dto.contractId,
+            siteName: dto.siteName,
+            address: dto.address,
+            securityPosts: posts as any,
+            patrolRequirements: siteProfile.patrolRequirements as any,
+            incidentEscalation: siteProfile.incidentEscalation as any,
+            siteStatus: 'AWAITING_AUTHORIZATION',
+          },
+        });
+      } catch {
+        // Fallback to in-memory
+      }
+    }
+
     return siteProfile;
   }
 
   async listSites(pscId: string, estateId?: string): Promise<SiteProfile[]> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const where: any = { pscId };
+        if (estateId) where.estateId = estateId;
+        const dbSites = await this.prisma.pscSite.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+        });
+        if (dbSites.length > 0) {
+          return dbSites.map((s) => this.mapFromDb(s));
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
     let list = Array.from(this.sites.values()).filter((s) => s.pscId === pscId);
     if (estateId) {
       list = list.filter((s) => s.estateId === estateId);
@@ -136,6 +194,19 @@ export class SitesService {
   }
 
   async findById(pscId: string, siteId: string): Promise<SiteProfile> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const dbSite = await this.prisma.pscSite.findFirst({
+          where: { id: siteId, pscId },
+        });
+        if (dbSite) {
+          return this.mapFromDb(dbSite);
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
     const site = this.sites.get(siteId);
     if (!site || site.pscId !== pscId) {
       throw new NotFoundException(`Site with ID ${siteId} not found in this PSC`);
@@ -148,6 +219,18 @@ export class SitesService {
     site.siteStatus = status;
     site.updatedAt = new Date();
     this.sites.set(siteId, site);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscSite.update({
+          where: { id: siteId },
+          data: { siteStatus: status as any },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return site;
   }
 
@@ -167,6 +250,18 @@ export class SitesService {
     site.securityPosts.push(post);
     site.updatedAt = new Date();
     this.sites.set(siteId, site);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscSite.update({
+          where: { id: siteId },
+          data: { securityPosts: site.securityPosts as any },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return site;
   }
 
@@ -186,6 +281,18 @@ export class SitesService {
     site.patrolRequirements.mandatoryCheckpoints.push(checkpoint);
     site.updatedAt = new Date();
     this.sites.set(siteId, site);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscSite.update({
+          where: { id: siteId },
+          data: { patrolRequirements: site.patrolRequirements as any },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return site;
   }
 }

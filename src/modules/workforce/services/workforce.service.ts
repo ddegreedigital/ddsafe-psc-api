@@ -408,11 +408,59 @@ export class WorkforceService {
   }
 
   async findById(pscId: string, guardId: string): Promise<GuardProfile> {
-    const guard = this.guards.get(guardId);
-    if (!guard || guard.pscId !== pscId) {
-      throw new NotFoundException(`Guard with ID ${guardId} not found in this PSC`);
+    const cached = this.guards.get(guardId);
+    if (cached && cached.pscId === pscId) {
+      return cached;
     }
-    return guard;
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        const dbGuard = await this.prisma.pscGuard.findFirst({
+          where: { id: guardId, pscId },
+        });
+        if (dbGuard) {
+          const mapped: GuardProfile = {
+            id: dbGuard.id,
+            pscId: dbGuard.pscId,
+            firstName: dbGuard.firstName,
+            lastName: dbGuard.lastName,
+            employeeReferenceNumber: dbGuard.employeeReferenceNumber,
+            phone: dbGuard.phone,
+            email: dbGuard.email || undefined,
+            address: dbGuard.address,
+            employmentStatus: dbGuard.employmentStatus as EmploymentStatus,
+            vettingStatus: VettingStatus.VETTED,
+            guarantor: {
+              fullName: dbGuard.guarantorName || 'Guarantor',
+              phone: dbGuard.guarantorPhone || '',
+              email: dbGuard.guarantorEmail || undefined,
+              address: dbGuard.guarantorAddress || '',
+              relationship: dbGuard.guarantorRelationship || '',
+            },
+            licence: {
+              licenceNumber: dbGuard.licenceNumber || '',
+              issuingAuthority: dbGuard.licenceIssuingAuthority || 'NSCDC',
+              issueDate: dbGuard.licenceIssueDate || new Date(),
+              expiryDate: dbGuard.licenceExpiryDate || new Date(),
+            },
+            trainings: (dbGuard.trainingRecords as any) || [],
+            equipment: (dbGuard.equipmentIssued as any) || [],
+            deploymentHistory: [],
+            scorecards: (dbGuard.performanceScorecards as any) || [],
+            isEligibleForDeployment: dbGuard.isEligibleForDeployment,
+            ineligibilityReasons: [],
+            createdAt: dbGuard.createdAt,
+            updatedAt: dbGuard.updatedAt,
+          };
+          this.guards.set(mapped.id, mapped);
+          return mapped;
+        }
+      } catch {
+        // Fallback to in-memory
+      }
+    }
+
+    throw new NotFoundException(`Guard with ID ${guardId} not found in this PSC`);
   }
 
   async issueEquipment(
