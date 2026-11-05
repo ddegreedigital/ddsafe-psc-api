@@ -2,7 +2,9 @@ import {
   BadRequestException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
   SiteProfile,
   SecurityPost,
@@ -19,7 +21,7 @@ import {
 export class SitesService {
   private sites: Map<string, SiteProfile> = new Map();
 
-  constructor() {
+  constructor(@Optional() private readonly prisma?: PrismaService) {
     // Seed sample site profile for OderaSafe Estate
     const defaultPscId = 'psc-secureforce-001';
     const seedSite: SiteProfile = {

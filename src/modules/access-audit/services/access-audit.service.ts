@@ -1,11 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
+import { PrismaService } from '../../../common/prisma/prisma.service';
 import { AccessAuditLogEntry, AccessResult } from '../interfaces/access-audit.interface';
 
 @Injectable()
 export class AccessAuditService {
   private logEntries: AccessAuditLogEntry[] = [];
 
-  constructor() {
+  constructor(@Optional() private readonly prisma?: PrismaService) {
     // Seed initial audit log entries for OderaSafe Estate
     this.recordAccess({
       pscId: 'psc-secureforce-001',
@@ -38,6 +39,26 @@ export class AccessAuditService {
       timestamp: new Date(),
     };
     this.logEntries.push(fullEntry);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        this.prisma.pscAccessAuditLog.create({
+          data: {
+            id: fullEntry.id,
+            pscId: fullEntry.pscId,
+            estateId: fullEntry.estateId,
+            grantId: fullEntry.grantId,
+            resourceRequested: `${fullEntry.action} ${fullEntry.resource}`,
+            accessResult: fullEntry.accessResult,
+            denialReason: fullEntry.reason,
+            performedBy: fullEntry.authenticatedUser,
+          },
+        }).catch(() => {});
+      } catch {
+        // Fallback
+      }
+    }
+
     return fullEntry;
   }
 

@@ -3,7 +3,9 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { PrismaService } from '../../../common/prisma/prisma.service';
 import { ClientServiceReport } from '../interfaces/service-report.interface';
 import { GenerateReportDto } from '../dto/generate-report.dto';
 import { GRANTS_PORT, IGrantsPort } from '../../grants/interfaces/grants-port.interface';
@@ -17,6 +19,7 @@ export class ReportsService {
   constructor(
     @Inject(GRANTS_PORT) private readonly grantsPort: IGrantsPort,
     private readonly contractsService: ContractsService,
+    @Optional() private readonly prisma?: PrismaService,
   ) {
     // Seed initial published service report for OderaSafe Estate
     const defaultPscId = 'psc-secureforce-001';

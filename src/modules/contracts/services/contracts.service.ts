@@ -4,7 +4,9 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { PrismaService } from '../../../common/prisma/prisma.service';
 import { Contract } from '../interfaces/contract.interface';
 import {
   CreateContractDto,
@@ -20,6 +22,7 @@ export class ContractsService {
 
   constructor(
     @Inject(GRANTS_PORT) private readonly grantsPort: IGrantsPort,
+    @Optional() private readonly prisma?: PrismaService,
   ) {
     // Seed sample contract for OderaSafe Estate
     const defaultPscId = 'psc-secureforce-001';
@@ -57,6 +60,21 @@ export class ContractsService {
   }
 
   async createContract(pscId: string, dto: CreateContractDto): Promise<Contract> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const existing = await this.prisma.pscContract.findFirst({
+          where: { pscId, contractReference: dto.contractReference },
+        });
+        if (existing) {
+          throw new ConflictException(
+            `Contract with reference ${dto.contractReference} already exists`,
+          );
+        }
+      } catch (err) {
+        if (err instanceof ConflictException) throw err;
+      }
+    }
+
     // 1. Prevent duplicate contract reference
     for (const c of this.contracts.values()) {
       if (c.pscId === pscId && c.contractReference === dto.contractReference) {
@@ -97,10 +115,71 @@ export class ContractsService {
     };
 
     this.contracts.set(id, newContract);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscContract.create({
+          data: {
+            id,
+            pscId,
+            estateId: dto.estateId,
+            contractReference: dto.contractReference,
+            startDate: start,
+            endDate: end,
+            requiredGuardHeadcount: dto.requiredGuardHeadcount,
+            shiftPatterns: dto.shiftPatterns as any,
+            securityPostRequirements: dto.securityPostRequirements as any,
+            serviceLevelAgreements: dto.serviceLevelAgreements as any,
+            serviceCategoryIds: dto.serviceCategoryIds as any,
+            agreedFee: dto.agreedFee,
+            currency: dto.currency || 'NGN',
+            billingMethod: dto.billingMethod,
+            billingFrequency: dto.billingFrequency,
+            contractStatus: 'PENDING_AUTHORIZATION',
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return newContract;
   }
 
   async listContracts(pscId: string, estateId?: string): Promise<Contract[]> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const where: any = { pscId };
+        if (estateId) where.estateId = estateId;
+        const dbList = await this.prisma.pscContract.findMany({ where, orderBy: { createdAt: 'desc' } });
+        if (dbList.length > 0) {
+          return dbList.map((c) => ({
+            id: c.id,
+            pscId: c.pscId,
+            estateId: c.estateId,
+            contractReference: c.contractReference,
+            startDate: c.startDate,
+            endDate: c.endDate,
+            requiredGuardHeadcount: c.requiredGuardHeadcount,
+            shiftPatterns: c.shiftPatterns as any,
+            securityPostRequirements: c.securityPostRequirements as any,
+            serviceLevelAgreements: c.serviceLevelAgreements as any,
+            serviceCategoryIds: c.serviceCategoryIds as any,
+            agreedFee: Number(c.agreedFee),
+            currency: c.currency,
+            billingMethod: c.billingMethod,
+            billingFrequency: c.billingFrequency,
+            contractStatus: c.contractStatus as ContractStatus,
+            renewalHistory: (c.renewalHistory as any) || [],
+            createdAt: c.createdAt,
+            updatedAt: c.updatedAt,
+          }));
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
     let list = Array.from(this.contracts.values()).filter((c) => c.pscId === pscId);
     if (estateId) {
       list = list.filter((c) => c.estateId === estateId);
@@ -109,6 +188,39 @@ export class ContractsService {
   }
 
   async findById(pscId: string, contractId: string): Promise<Contract> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const c = await this.prisma.pscContract.findFirst({
+          where: { id: contractId, pscId },
+        });
+        if (c) {
+          return {
+            id: c.id,
+            pscId: c.pscId,
+            estateId: c.estateId,
+            contractReference: c.contractReference,
+            startDate: c.startDate,
+            endDate: c.endDate,
+            requiredGuardHeadcount: c.requiredGuardHeadcount,
+            shiftPatterns: c.shiftPatterns as any,
+            securityPostRequirements: c.securityPostRequirements as any,
+            serviceLevelAgreements: c.serviceLevelAgreements as any,
+            serviceCategoryIds: c.serviceCategoryIds as any,
+            agreedFee: Number(c.agreedFee),
+            currency: c.currency,
+            billingMethod: c.billingMethod,
+            billingFrequency: c.billingFrequency,
+            contractStatus: c.contractStatus as ContractStatus,
+            renewalHistory: (c.renewalHistory as any) || [],
+            createdAt: c.createdAt,
+            updatedAt: c.updatedAt,
+          };
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
     const contract = this.contracts.get(contractId);
     if (!contract || contract.pscId !== pscId) {
       throw new NotFoundException(`Contract with ID ${contractId} not found in this PSC`);
@@ -143,13 +255,26 @@ export class ContractsService {
     contract.updatedAt = new Date();
 
     this.contracts.set(contractId, contract);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscContract.update({
+          where: { id: contractId },
+          data: {
+            endDate: newEnd,
+            agreedFee: contract.agreedFee,
+            contractStatus: 'ACTIVE',
+            renewalHistory: contract.renewalHistory as any,
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return contract;
   }
 
-  /**
-   * Step 17: Contract Termination Flow.
-   * Immediately revokes the estate's access grant so PSC is blocked from operational data.
-   */
   async terminateContract(
     pscId: string,
     contractId: string,
@@ -163,6 +288,21 @@ export class ContractsService {
     contract.updatedAt = new Date();
 
     this.contracts.set(contractId, contract);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscContract.update({
+          where: { id: contractId },
+          data: {
+            contractStatus: 'TERMINATED',
+            terminationReason: contract.terminationReason,
+            terminatedAt: contract.terminatedAt,
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
 
     // Enforce Rule: Immediately revoke all active estate grants for this contract / estate
     const grants = (await this.grantsPort.listGrantsForPsc(pscId)) || [];
@@ -182,3 +322,4 @@ export class ContractsService {
     return contract;
   }
 }
+

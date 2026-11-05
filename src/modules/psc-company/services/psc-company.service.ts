@@ -5,6 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { PrismaService } from '../../../common/prisma/prisma.service';
 import { RegisterPscDto, ActivateProductDto } from '../dto/register-psc.dto';
 import { PscVerificationStatus } from '../../../common/enums/status.enum';
 
@@ -35,7 +36,10 @@ export class PscCompanyService {
   private companies: Map<string, PscCompany> = new Map();
   private readonly minQualifyingEstates: number;
 
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly prisma: PrismaService,
+  ) {
     this.minQualifyingEstates = Number(
       this.configService.get<number>('MIN_QUALIFYING_ESTATES', 3),
     );
@@ -65,7 +69,27 @@ export class PscCompanyService {
   }
 
   async register(dto: RegisterPscDto): Promise<PscCompany> {
-    // 1. Check for duplicates
+    if (this.prisma.isDbConnected) {
+      try {
+        const existing = await this.prisma.pscCompany.findFirst({
+          where: {
+            OR: [
+              { companyRegistrationNumber: dto.companyRegistrationNumber },
+              { businessEmail: dto.businessEmail.toLowerCase() },
+            ],
+          },
+        });
+        if (existing) {
+          throw new ConflictException(
+            'Company with this registration number or business email already exists',
+          );
+        }
+      } catch (err) {
+        if (err instanceof ConflictException) throw err;
+      }
+    }
+
+    // 1. Check for duplicates in memory
     for (const comp of this.companies.values()) {
       if (
         comp.companyRegistrationNumber === dto.companyRegistrationNumber ||
@@ -107,14 +131,40 @@ export class PscCompanyService {
     };
 
     this.companies.set(id, newCompany);
+
+    if (this.prisma.isDbConnected) {
+      try {
+        await this.prisma.pscCompany.create({
+          data: {
+            id,
+            legalCompanyName: newCompany.legalCompanyName,
+            tradingName: newCompany.tradingName,
+            companyRegistrationNumber: newCompany.companyRegistrationNumber,
+            nscdcLicenceNumber: newCompany.nscdcLicenceNumber,
+            businessEmail: newCompany.businessEmail,
+            businessPhone: newCompany.businessPhone,
+            country: newCompany.country,
+            state: newCompany.state,
+            city: newCompany.city,
+            businessAddress: newCompany.businessAddress,
+            primaryColor: newCompany.companyColor,
+            logoUrl: newCompany.logoUrl,
+            verificationStatus: 'PENDING_VERIFICATION',
+            activeEstateCount: 0,
+            eligibleForMultiSite: false,
+            isActivated: false,
+          },
+        });
+      } catch {
+        // Fallback uses in-memory
+      }
+    }
+
     return newCompany;
   }
 
   async checkEligibility(pscId: string): Promise<PscCompany> {
-    const company = this.companies.get(pscId);
-    if (!company) {
-      throw new NotFoundException(`PSC with ID ${pscId} not found`);
-    }
+    const company = await this.findById(pscId);
 
     // Step 2 Core rule: Verified estates count check
     company.eligibilityCheckedAt = new Date();
@@ -123,14 +173,26 @@ export class PscCompanyService {
       company.activeEstateCount >= this.minQualifyingEstates;
 
     this.companies.set(pscId, company);
+
+    if (this.prisma.isDbConnected) {
+      try {
+        await this.prisma.pscCompany.update({
+          where: { id: pscId },
+          data: {
+            eligibleForMultiSite: company.eligibleForMultiSite,
+            eligibilityCheckedAt: company.eligibilityCheckedAt,
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return company;
   }
 
   async activateProduct(pscId: string, dto: ActivateProductDto): Promise<PscCompany> {
-    const company = this.companies.get(pscId);
-    if (!company) {
-      throw new NotFoundException(`PSC with ID ${pscId} not found`);
-    }
+    const company = await this.findById(pscId);
 
     if (!company.eligibleForMultiSite) {
       throw new BadRequestException(
@@ -140,10 +202,59 @@ export class PscCompanyService {
 
     company.isActivated = true;
     this.companies.set(pscId, company);
+
+    if (this.prisma.isDbConnected) {
+      try {
+        await this.prisma.pscCompany.update({
+          where: { id: pscId },
+          data: {
+            isActivated: true,
+            activatedAt: new Date(),
+            subscriptionBillingFrequency: dto.billingFrequency,
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return company;
   }
 
   async findById(pscId: string): Promise<PscCompany> {
+    if (this.prisma.isDbConnected) {
+      try {
+        const dbCompany = await this.prisma.pscCompany.findUnique({
+          where: { id: pscId },
+        });
+        if (dbCompany) {
+          return {
+            id: dbCompany.id,
+            legalCompanyName: dbCompany.legalCompanyName,
+            tradingName: dbCompany.tradingName || undefined,
+            companyRegistrationNumber: dbCompany.companyRegistrationNumber || '',
+            nscdcLicenceNumber: dbCompany.nscdcLicenceNumber || '',
+            businessEmail: dbCompany.businessEmail,
+            businessPhone: dbCompany.businessPhone,
+            country: dbCompany.country,
+            state: dbCompany.state,
+            city: dbCompany.city,
+            businessAddress: dbCompany.businessAddress,
+            companyColor: dbCompany.primaryColor || undefined,
+            logoUrl: dbCompany.logoUrl || undefined,
+            verificationStatus: dbCompany.verificationStatus as PscVerificationStatus,
+            activeEstateCount: dbCompany.activeEstateCount,
+            eligibleForMultiSite: dbCompany.eligibleForMultiSite,
+            eligibilityCheckedAt: dbCompany.eligibilityCheckedAt || undefined,
+            isActivated: dbCompany.isActivated,
+            createdAt: dbCompany.createdAt,
+          };
+        }
+      } catch {
+        // Fallback
+      }
+    }
+
     const company = this.companies.get(pscId);
     if (!company) {
       throw new NotFoundException(`PSC with ID ${pscId} not found`);

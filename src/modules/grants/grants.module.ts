@@ -1,6 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { GRANTS_PORT } from './interfaces/grants-port.interface';
-import { LocalGrantsService } from './services/local-grants.service';
+import { PrismaGrantsService } from './services/prisma-grants.service';
 import { GrantsController } from './controllers/grants.controller';
 
 @Global()
@@ -9,7 +9,7 @@ import { GrantsController } from './controllers/grants.controller';
   providers: [
     {
       provide: GRANTS_PORT,
-      useClass: LocalGrantsService,
+      useClass: PrismaGrantsService,
     },
   ],
   exports: [GRANTS_PORT],

@@ -2,17 +2,41 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import * as crypto from 'crypto';
+import { PrismaService } from '../../../common/prisma/prisma.service';
 import { Invoice, InvoiceLineItem } from '../interfaces/invoice.interface';
 import { GenerateInvoiceDto, RecordPaymentDto } from '../dto/invoice.dto';
 import { ContractsService } from '../../contracts/services/contracts.service';
+import { PaystackService } from './paystack.service';
+import { PscCompanyService } from '../../psc-company/services/psc-company.service';
+import {
+  InitializeInvoicePaymentDto,
+  InitializeSubscriptionPaymentDto,
+  PaystackPaymentInitResultDto,
+  PaystackPaymentVerifyResultDto,
+} from '../dto/paystack.dto';
 
 @Injectable()
 export class BillingService {
+  private readonly logger = new Logger(BillingService.name);
   private invoices: Map<string, Invoice> = new Map();
+  private settledReferences: Set<string> = new Set();
+  private readonly paystackServiceInstance: PaystackService;
 
-  constructor(private readonly contractsService: ContractsService) {
+  constructor(
+    private readonly contractsService: ContractsService,
+    @Optional() private readonly paystackService?: PaystackService,
+    @Optional() private readonly pscCompanyService?: PscCompanyService,
+    @Optional() private readonly prisma?: PrismaService,
+  ) {
+    this.paystackServiceInstance =
+      this.paystackService || new PaystackService(new ConfigService());
+
     // Seed initial invoice for OderaSafe Estate (September cycle)
     const defaultPscId = 'psc-secureforce-001';
     const seedInvoice: Invoice = {
@@ -60,6 +84,21 @@ export class BillingService {
     dto: GenerateInvoiceDto,
   ): Promise<Invoice> {
     // 1. Prevent duplicate invoice for same contract and billing cycle (spec line 436)
+    if (this.prisma?.isDbConnected) {
+      try {
+        const existing = await this.prisma.pscInvoice.findFirst({
+          where: { contractId: dto.contractId, billingPeriod: dto.billingPeriod },
+        });
+        if (existing) {
+          throw new ConflictException(
+            `Invoice for contract ${dto.contractId} and period ${dto.billingPeriod} already exists (Invoice #: ${existing.invoiceNumber})`,
+          );
+        }
+      } catch (err) {
+        if (err instanceof ConflictException) throw err;
+      }
+    }
+
     for (const inv of this.invoices.values()) {
       if (
         inv.pscId === pscId &&
@@ -93,15 +132,18 @@ export class BillingService {
       },
     ];
 
-    const cleanPeriod = dto.billingPeriod.replace('-', '');
+    const cleanPeriod = dto.billingPeriod.replace(/-/g, '');
     const invoiceNumber = `INV-${contract.contractReference}-${cleanPeriod}`;
-    const id = `inv-${Date.now()}`;
+    const id = `inv-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
 
     const invoice: Invoice = {
       id,
       pscId,
       estateId: dto.estateId,
-      estateName: dto.estateId === 'estate-oderasafe' ? 'OderaSafe Estate' : `Estate ${dto.estateId}`,
+      estateName:
+        dto.estateId === 'estate-oderasafe'
+          ? 'OderaSafe Estate'
+          : `Estate ${dto.estateId}`,
       contractId: dto.contractId,
       contractReference: contract.contractReference,
       invoiceNumber,
@@ -122,6 +164,29 @@ export class BillingService {
     };
 
     this.invoices.set(id, invoice);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscInvoice.create({
+          data: {
+            id,
+            pscId,
+            estateId: dto.estateId,
+            contractId: dto.contractId,
+            invoiceNumber,
+            billingPeriod: dto.billingPeriod,
+            subtotal,
+            taxAmount,
+            totalAmount,
+            dueDate: new Date(dto.dueDate),
+            status: 'ISSUED',
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return invoice;
   }
 
@@ -144,6 +209,23 @@ export class BillingService {
 
     invoice.updatedAt = new Date();
     this.invoices.set(invoiceId, invoice);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscInvoice.update({
+          where: { id: invoiceId },
+          data: {
+            status: invoice.status === 'PAID' ? 'PAID' : 'ISSUED',
+            paidAt: invoice.paidAt,
+            paymentReference: invoice.paymentReference,
+            paymentMethod: invoice.paymentMethod,
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return invoice;
   }
 
@@ -163,5 +245,323 @@ export class BillingService {
       throw new NotFoundException(`Invoice with ID ${invoiceId} not found`);
     }
     return invoice;
+  }
+
+  // =========================================================================
+  // PAYSTACK INTEGRATION FOR BILLING
+  // =========================================================================
+
+  /**
+   * Initializes a Paystack checkout session for an estate invoice payment.
+   */
+  async initializeInvoicePayment(
+    pscId: string,
+    invoiceId: string,
+    dto: InitializeInvoicePaymentDto,
+  ): Promise<PaystackPaymentInitResultDto> {
+    const invoice = await this.findById(pscId, invoiceId);
+
+    if (invoice.status === 'PAID' || invoice.balanceDue <= 0) {
+      throw new BadRequestException('This invoice has already been fully settled');
+    }
+
+    const payableAmount = dto.amount
+      ? Math.min(dto.amount, invoice.balanceDue)
+      : invoice.balanceDue;
+
+    const email = dto.email || `accounts@${invoice.estateId}.ng`;
+    const reference = `PAY-INV-${invoice.invoiceNumber}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+    const metadata = {
+      type: 'INVOICE_PAYMENT',
+      pscId,
+      invoiceId: invoice.id,
+      invoiceNumber: invoice.invoiceNumber,
+      estateId: invoice.estateId,
+      estateName: invoice.estateName,
+      billingPeriod: invoice.billingPeriod,
+    };
+
+    const initResult = await this.paystackServiceInstance.initializePayment({
+      email,
+      amount: payableAmount,
+      reference,
+      callbackUrl: dto.callbackUrl,
+      currency: invoice.currency || 'NGN',
+      metadata,
+    });
+
+    return initResult;
+  }
+
+  /**
+   * Verifies an invoice payment on Paystack and settles the balance.
+   */
+  async verifyInvoicePayment(
+    pscId: string,
+    invoiceId: string,
+    reference: string,
+  ): Promise<{ invoice: Invoice; paymentReceipt: PaystackPaymentVerifyResultDto }> {
+    const invoice = await this.findById(pscId, invoiceId);
+
+    // Idempotency: if already processed for this exact reference
+    if (
+      this.settledReferences.has(reference) ||
+      (invoice.paymentReference === reference && invoice.status === 'PAID')
+    ) {
+      return {
+        invoice,
+        paymentReceipt: {
+          reference,
+          status: 'success',
+          amount: invoice.paidAmount,
+          currency: invoice.currency,
+          customerEmail: `accounts@${invoice.estateId}.ng`,
+          paidAt: invoice.paidAt,
+          gatewayResponse: 'Transaction previously settled',
+        },
+      };
+    }
+
+    const verification = await this.paystackServiceInstance.verifyPayment(reference);
+
+    if (verification.status !== 'success') {
+      throw new BadRequestException(
+        `Paystack payment was not successful. Current status: ${verification.status}`,
+      );
+    }
+
+    // Validate metadata to prevent cross-invoice / cross-tenant reference replay
+    if (
+      verification.metadata?.invoiceId &&
+      verification.metadata.invoiceId !== invoiceId
+    ) {
+      throw new BadRequestException(
+        `Payment reference ${reference} belongs to a different invoice`,
+      );
+    }
+    if (verification.metadata?.pscId && verification.metadata.pscId !== pscId) {
+      throw new BadRequestException(
+        `Payment reference ${reference} does not match the specified PSC`,
+      );
+    }
+
+    this.settledReferences.add(reference);
+
+    // Settle invoice with the verified amount
+    const updatedInvoice = await this.recordPayment(pscId, invoiceId, {
+      amount: verification.amount,
+      paymentMethod: 'PAYSTACK',
+      paymentReference: reference,
+      notes: `Settled via Paystack (${verification.channel || 'gateway'})`,
+    });
+
+    return {
+      invoice: updatedInvoice,
+      paymentReceipt: verification,
+    };
+  }
+
+  /**
+   * Initializes a Paystack checkout session for PSC Multi-Site Product Activation (Step 3).
+   */
+  async initializeSubscriptionPayment(
+    dto: InitializeSubscriptionPaymentDto,
+  ): Promise<PaystackPaymentInitResultDto> {
+    if (this.pscCompanyService) {
+      const company = await this.pscCompanyService.findById(dto.pscId);
+      if (!company.eligibleForMultiSite) {
+        throw new BadRequestException(
+          'PSC is not eligible for multi-site product activation (at least 3 verified estates required)',
+        );
+      }
+    }
+
+    const fee = this.paystackServiceInstance.getSubscriptionFee(dto.billingFrequency);
+    const reference = `PAY-SUB-${dto.pscId}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+
+    const metadata = {
+      type: 'PSC_PRODUCT_ACTIVATION',
+      pscId: dto.pscId,
+      billingFrequency: dto.billingFrequency,
+    };
+
+    return await this.paystackServiceInstance.initializePayment({
+      email: dto.email,
+      amount: fee,
+      reference,
+      callbackUrl: dto.callbackUrl,
+      currency: 'NGN',
+      metadata,
+    });
+  }
+
+  /**
+   * Verifies Paystack payment and activates the PSC Multi-Site Product subscription.
+   */
+  async verifySubscriptionPayment(
+    pscId: string,
+    reference: string,
+  ): Promise<{ activated: boolean; company: any; paymentReceipt: PaystackPaymentVerifyResultDto }> {
+    const verification = await this.paystackServiceInstance.verifyPayment(reference);
+
+    if (verification.status !== 'success') {
+      throw new BadRequestException(
+        `Paystack subscription payment verification failed (status: ${verification.status})`,
+      );
+    }
+
+    if (verification.metadata?.pscId && verification.metadata.pscId !== pscId) {
+      throw new BadRequestException(
+        `Payment reference ${reference} does not belong to PSC ${pscId}`,
+      );
+    }
+    if (
+      verification.metadata?.type &&
+      verification.metadata.type !== 'PSC_PRODUCT_ACTIVATION' &&
+      verification.metadata.type !== 'PRODUCT_ACTIVATION'
+    ) {
+      throw new BadRequestException(
+        `Payment reference ${reference} is not a subscription activation transaction`,
+      );
+    }
+
+    const billingFrequency: 'MONTHLY' | 'ANNUAL' =
+      verification.metadata?.billingFrequency === 'MONTHLY'
+        ? 'MONTHLY'
+        : 'ANNUAL';
+
+    const requiredFee = this.paystackServiceInstance.getSubscriptionFee(billingFrequency);
+    if (verification.amount < requiredFee) {
+      throw new BadRequestException(
+        `Insufficient subscription payment amount: expected ${requiredFee}, received ${verification.amount}`,
+      );
+    }
+
+    this.settledReferences.add(reference);
+
+    let company = null;
+    if (this.pscCompanyService) {
+      company = await this.pscCompanyService.activateProduct(pscId, {
+        billingFrequency,
+        termsAccepted: true,
+        paymentReference: reference,
+      });
+    }
+
+    return {
+      activated: true,
+      company,
+      paymentReceipt: verification,
+    };
+  }
+
+  /**
+   * Handles incoming Paystack webhook events (e.g. charge.success).
+   */
+  async handleWebhook(
+    signature: string,
+    payload: any,
+    rawBody?: Buffer | string,
+  ): Promise<{ received: boolean; processed: boolean; event: string }> {
+    const isValid = this.paystackServiceInstance.verifyWebhookSignature(
+      signature,
+      rawBody || payload,
+    );
+
+    if (!isValid) {
+      this.logger.warn('Rejected Paystack webhook: signature verification failed');
+      throw new BadRequestException('Invalid Paystack webhook signature');
+    }
+
+    const event = payload?.event;
+    const data = payload?.data;
+    let processed = false;
+
+    this.logger.log(`Received verified Paystack webhook event: ${event}`);
+
+    if (event === 'charge.success' && data) {
+      const reference = data.reference;
+      const amountInNgn = (data.amount || 0) / 100;
+      const metadata = data.metadata || {};
+
+      // Idempotency guard against duplicate webhook delivery or prior verifyPayment call
+      if (reference && this.settledReferences.has(reference)) {
+        this.logger.log(`Skipping already-settled Paystack reference: ${reference}`);
+        return {
+          received: true,
+          processed: false,
+          event,
+        };
+      }
+
+      this.paystackServiceInstance.upsertTransaction(reference, {
+        amount: amountInNgn,
+        currency: data.currency || 'NGN',
+        status: 'SUCCESS',
+        type: metadata.type || 'INVOICE_PAYMENT',
+        pscId: metadata.pscId || 'default-psc',
+        invoiceId: metadata.invoiceId,
+        customerEmail: data.customer?.email,
+        paidAt: data.paid_at ? new Date(data.paid_at) : new Date(),
+        metadata,
+      });
+
+      // Case A: Invoice Payment
+      if (metadata.type === 'INVOICE_PAYMENT' && metadata.invoiceId) {
+        try {
+          const pscId = metadata.pscId || 'psc-secureforce-001';
+          if (reference) {
+            this.settledReferences.add(reference);
+          }
+          await this.recordPayment(pscId, metadata.invoiceId, {
+            amount: amountInNgn,
+            paymentMethod: 'PAYSTACK',
+            paymentReference: reference,
+            notes: `Auto-reconciled via Paystack Webhook (${data.channel || 'charge'})`,
+          });
+          processed = true;
+          this.logger.log(`Reconciled invoice ${metadata.invoiceId} via webhook`);
+        } catch (err: any) {
+          this.logger.warn(`Webhook invoice settlement notice: ${err.message}`);
+        }
+      }
+
+      // Case B: PSC Multi-Site Product Activation
+      if (
+        (metadata.type === 'PSC_PRODUCT_ACTIVATION' ||
+          metadata.type === 'PRODUCT_ACTIVATION') &&
+        metadata.pscId &&
+        this.pscCompanyService
+      ) {
+        try {
+          if (reference) {
+            this.settledReferences.add(reference);
+          }
+          await this.pscCompanyService.activateProduct(metadata.pscId, {
+            billingFrequency: metadata.billingFrequency || 'ANNUAL',
+            termsAccepted: true,
+            paymentReference: reference,
+          });
+          processed = true;
+          this.logger.log(`Activated PSC ${metadata.pscId} multi-site product via webhook`);
+        } catch (err: any) {
+          this.logger.warn(`Webhook PSC activation notice: ${err.message}`);
+        }
+      }
+    }
+
+    return {
+      received: true,
+      processed,
+      event,
+    };
+  }
+
+  /**
+   * Returns list of Paystack transactions.
+   */
+  listTransactions(pscId?: string) {
+    return this.paystackServiceInstance.listTransactions(pscId);
   }
 }

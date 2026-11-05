@@ -1,4 +1,5 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
   SiteAudit,
   CorrectiveActionItem,
@@ -12,7 +13,7 @@ import {
 export class AuditsService {
   private audits: Map<string, SiteAudit> = new Map();
 
-  constructor() {
+  constructor(@Optional() private readonly prisma?: PrismaService) {
     // Seed initial audit for OderaSafe Estate
     const defaultPscId = 'psc-secureforce-001';
     const seedAudit: SiteAudit = {
@@ -77,6 +78,28 @@ export class AuditsService {
     };
 
     this.audits.set(id, audit);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscAudit.create({
+          data: {
+            id,
+            pscId,
+            estateId: dto.estateId,
+            siteId: dto.siteId,
+            auditPeriod: dto.auditPeriod,
+            attendanceScorePercent: dto.attendanceScorePercent,
+            patrolComplianceScorePercent: dto.patrolComplianceScorePercent,
+            findings: dto.findings,
+            outcome: dto.outcome,
+            correctiveActions: actions as any,
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return audit;
   }
 

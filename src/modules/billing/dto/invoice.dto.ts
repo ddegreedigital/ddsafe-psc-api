@@ -33,7 +33,7 @@ export class RecordPaymentDto {
   @IsPositive()
   amount: number;
 
-  @ApiProperty({ example: 'BANK_TRANSFER', enum: ['BANK_TRANSFER', 'DIRECT_DEBIT', 'CHEQUE', 'PAYMENT_GATEWAY'] })
+  @ApiProperty({ example: 'BANK_TRANSFER', enum: ['BANK_TRANSFER', 'DIRECT_DEBIT', 'CHEQUE', 'PAYMENT_GATEWAY', 'PAYSTACK'] })
   @IsString()
   @IsNotEmpty()
   paymentMethod: string;

@@ -2440,7 +2440,7 @@
     },
     "/billing/invoices/{id}/payment": {
       "patch": {
-        "description": "Updates invoice payment status, records transaction reference, and clears balances.",
+        "description": "Manually updates invoice payment status, records transaction reference (e.g. treasury bank transfer), and clears balances.",
         "operationId": "BillingController_recordPayment",
         "parameters": [
           {
@@ -2480,7 +2480,249 @@
             "bearer": []
           }
         ],
-        "summary": "Record Invoice Payment (Step 16)",
+        "summary": "Record Invoice Payment (Manual / Direct)",
+        "tags": [
+          "Contracts & Billing"
+        ]
+      }
+    },
+    "/billing/invoices/{id}/initialize-payment": {
+      "post": {
+        "description": "Creates a secure Paystack checkout session for an estate client to pay their security contract deployment invoice online.",
+        "operationId": "BillingController_initializeInvoicePayment",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Invoice ID to pay",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InitializeInvoicePaymentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Checkout initialized successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaystackPaymentInitResultDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Initialize Paystack Checkout for Invoice Payment (Step 16)",
+        "tags": [
+          "Contracts & Billing"
+        ]
+      }
+    },
+    "/billing/invoices/{id}/verify-payment/{reference}": {
+      "get": {
+        "description": "Queries Paystack API to verify transaction reference. Upon confirmation, marks invoice as PAID, settles balance, and issues payment receipt.",
+        "operationId": "BillingController_verifyInvoicePayment",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Invoice ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reference",
+            "required": true,
+            "in": "path",
+            "description": "Paystack payment transaction reference",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Payment verified and invoice settled"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Verify Paystack Payment for Invoice (Step 16)",
+        "tags": [
+          "Contracts & Billing"
+        ]
+      }
+    },
+    "/billing/subscription/initialize": {
+      "post": {
+        "description": "Initiates an online Paystack payment session for an eligible PSC to activate their multi-site platform license (Monthly or Annual frequency).",
+        "operationId": "BillingController_initializeSubscriptionPayment",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InitializeSubscriptionPaymentDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Subscription checkout session created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaystackPaymentInitResultDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Initialize Paystack Checkout for PSC Multi-Site Product Activation (Step 3)",
+        "tags": [
+          "Contracts & Billing"
+        ]
+      }
+    },
+    "/billing/subscription/verify/{reference}": {
+      "get": {
+        "description": "Verifies the PSC subscription transaction with Paystack and immediately unlocks the dedicated multi-site PSC workspace upon payment confirmation.",
+        "operationId": "BillingController_verifySubscriptionPayment",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "description": "PSC Company ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "reference",
+            "required": true,
+            "in": "path",
+            "description": "Paystack transaction reference",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Subscription verified and product activated"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Verify Paystack Payment and Activate Multi-Site Subscription (Step 3)",
+        "tags": [
+          "Contracts & Billing"
+        ]
+      }
+    },
+    "/billing/webhook": {
+      "post": {
+        "description": "Receives and reconciles asynchronous Paystack events (e.g. charge.success) with cryptographic HMAC-SHA512 signature verification.",
+        "operationId": "BillingController_handleWebhook",
+        "parameters": [
+          {
+            "name": "x-paystack-signature",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Webhook processed successfully"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Paystack Webhook Endpoint",
+        "tags": [
+          "Contracts & Billing"
+        ]
+      }
+    },
+    "/billing/transactions": {
+      "get": {
+        "description": "Audits payment gateway activity, statuses, and transaction references.",
+        "operationId": "BillingController_listTransactions",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List Paystack Gateway Transactions",
         "tags": [
           "Contracts & Billing"
         ]
@@ -3984,7 +4226,8 @@
               "BANK_TRANSFER",
               "DIRECT_DEBIT",
               "CHEQUE",
-              "PAYMENT_GATEWAY"
+              "PAYMENT_GATEWAY",
+              "PAYSTACK"
             ]
           },
           "paymentReference": {
@@ -4001,6 +4244,93 @@
           "amount",
           "paymentMethod",
           "paymentReference"
+        ]
+      },
+      "InitializeInvoicePaymentDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "billing@oderasafe.ng",
+            "description": "Email address of the estate representative making the payment"
+          },
+          "amount": {
+            "type": "number",
+            "example": 2633750,
+            "description": "Amount to pay in NGN. If omitted, defaults to the full invoice balanceDue."
+          },
+          "callbackUrl": {
+            "type": "string",
+            "example": "https://psc.ddsafe.ng/billing/receipt?cycle=2026-11",
+            "description": "Custom URL to redirect user after completing Paystack checkout"
+          }
+        }
+      },
+      "PaystackPaymentInitResultDto": {
+        "type": "object",
+        "properties": {
+          "authorizationUrl": {
+            "type": "string",
+            "example": "https://checkout.paystack.com/0123456789"
+          },
+          "accessCode": {
+            "type": "string",
+            "example": "0123456789"
+          },
+          "reference": {
+            "type": "string",
+            "example": "PAY-INV-CNT-ODERA-2026-001-202611-1730000000"
+          },
+          "amount": {
+            "type": "number",
+            "example": 2633750,
+            "description": "Amount in NGN"
+          },
+          "currency": {
+            "type": "string",
+            "example": "NGN"
+          }
+        },
+        "required": [
+          "authorizationUrl",
+          "accessCode",
+          "reference",
+          "amount",
+          "currency"
+        ]
+      },
+      "InitializeSubscriptionPaymentDto": {
+        "type": "object",
+        "properties": {
+          "pscId": {
+            "type": "string",
+            "example": "psc-secureforce-001",
+            "description": "PSC company ID activating multi-site product"
+          },
+          "billingFrequency": {
+            "type": "string",
+            "example": "ANNUAL",
+            "enum": [
+              "MONTHLY",
+              "ANNUAL"
+            ],
+            "description": "Subscription billing frequency for PSC multi-site platform"
+          },
+          "email": {
+            "type": "string",
+            "example": "admin@secureforce.ng",
+            "description": "PSC administrator email for billing receipts"
+          },
+          "callbackUrl": {
+            "type": "string",
+            "example": "https://psc.ddsafe.ng/onboarding/activation-success",
+            "description": "Custom URL to redirect user after completing Paystack checkout"
+          }
+        },
+        "required": [
+          "pscId",
+          "billingFrequency",
+          "email"
         ]
       }
     }

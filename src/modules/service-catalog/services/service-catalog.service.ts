@@ -2,7 +2,9 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { PrismaService } from '../../../common/prisma/prisma.service';
 import { ServiceCategory } from '../interfaces/service-category.interface';
 import {
   CreateServiceCategoryDto,
@@ -14,7 +16,7 @@ import { BillingUnit } from '../../../common/enums/status.enum';
 export class ServiceCatalogService {
   private categories: Map<string, ServiceCategory> = new Map();
 
-  constructor() {
+  constructor(@Optional() private readonly prisma?: PrismaService) {
     // Seed standard service categories for psc-secureforce-001
     const defaultPscId = 'psc-secureforce-001';
 

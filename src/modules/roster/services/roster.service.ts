@@ -3,7 +3,9 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
   ShiftAssignment,
   MasterRosterPeriod,
@@ -20,7 +22,10 @@ import { AssignmentStatus } from '../../../common/enums/status.enum';
 export class RosterService {
   private assignments: Map<string, ShiftAssignment> = new Map();
 
-  constructor(private readonly workforceService: WorkforceService) {
+  constructor(
+    private readonly workforceService: WorkforceService,
+    @Optional() private readonly prisma?: PrismaService,
+  ) {
     // Seed initial assignment for guard-001 (Emeka Okafor)
     const defaultPscId = 'psc-secureforce-001';
     const seedAssignment: ShiftAssignment = {
@@ -73,6 +78,29 @@ export class RosterService {
     }
 
     // 3. Collision & Double-Booking Detection (Step 9 line 309)
+    if (this.prisma?.isDbConnected) {
+      try {
+        const collision = await this.prisma.pscRosterShift.findFirst({
+          where: {
+            pscId,
+            guardId: dto.guardId,
+            shiftStatus: { not: 'CANCELLED' },
+            AND: [
+              { shiftStartTime: { lt: newEnd } },
+              { shiftEndTime: { gt: newStart } },
+            ],
+          },
+        });
+        if (collision) {
+          throw new ConflictException(
+            `Double-booking collision detected: Guard ${guard.firstName} ${guard.lastName} is already assigned to post '${collision.postName}' at estate '${collision.estateId}' from ${collision.shiftStartTime.toISOString()} to ${collision.shiftEndTime.toISOString()}`,
+          );
+        }
+      } catch (err) {
+        if (err instanceof ConflictException) throw err;
+      }
+    }
+
     for (const existing of this.assignments.values()) {
       if (
         existing.pscId === pscId &&
@@ -114,6 +142,29 @@ export class RosterService {
     };
 
     this.assignments.set(id, assignment);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscRosterShift.create({
+          data: {
+            id,
+            pscId,
+            estateId: dto.estateId,
+            siteId: dto.siteId,
+            contractId: dto.contractId,
+            postId: dto.postId,
+            postName: dto.postName,
+            guardId: dto.guardId,
+            shiftStartTime: newStart,
+            shiftEndTime: newEnd,
+            shiftStatus: 'SCHEDULED',
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return assignment;
   }
 

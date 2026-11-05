@@ -2,14 +2,33 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
+  HttpCode,
+  HttpStatus,
   Param,
   Patch,
   Post,
   Query,
+  RawBodyRequest,
+  Req,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import type { Request } from 'express';
+import {
+  ApiBearerAuth,
+  ApiOperation,
+  ApiParam,
+  ApiQuery,
+  ApiResponse,
+  ApiTags,
+} from '@nestjs/swagger';
 import { BillingService } from '../services/billing.service';
 import { GenerateInvoiceDto, RecordPaymentDto } from '../dto/invoice.dto';
+import {
+  InitializeInvoicePaymentDto,
+  InitializeSubscriptionPaymentDto,
+  PaystackPaymentInitResultDto,
+  PaystackPaymentVerifyResultDto,
+} from '../dto/paystack.dto';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
 
 @ApiTags('Contracts & Billing')
@@ -60,8 +79,9 @@ export class BillingController {
 
   @Patch('invoices/:id/payment')
   @ApiOperation({
-    summary: 'Record Invoice Payment (Step 16)',
-    description: 'Updates invoice payment status, records transaction reference, and clears balances.',
+    summary: 'Record Invoice Payment (Manual / Direct)',
+    description:
+      'Manually updates invoice payment status, records transaction reference (e.g. treasury bank transfer), and clears balances.',
   })
   async recordPayment(
     @Query('pscId') pscId: string = 'psc-secureforce-001',
@@ -70,5 +90,135 @@ export class BillingController {
   ) {
     const invoice = await this.billingService.recordPayment(pscId, invoiceId, dto);
     return new ApiResponseDto(invoice, 'Payment recorded successfully');
+  }
+
+  // =========================================================================
+  // PAYSTACK BILLING ENDPOINTS
+  // =========================================================================
+
+  @Post('invoices/:id/initialize-payment')
+  @ApiOperation({
+    summary: 'Initialize Paystack Checkout for Invoice Payment (Step 16)',
+    description:
+      'Creates a secure Paystack checkout session for an estate client to pay their security contract deployment invoice online.',
+  })
+  @ApiParam({ name: 'id', description: 'Invoice ID to pay' })
+  @ApiResponse({
+    status: 201,
+    description: 'Checkout initialized successfully',
+    type: PaystackPaymentInitResultDto,
+  })
+  async initializeInvoicePayment(
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') invoiceId: string,
+    @Body() dto: InitializeInvoicePaymentDto,
+  ) {
+    const result = await this.billingService.initializeInvoicePayment(
+      pscId,
+      invoiceId,
+      dto,
+    );
+    return new ApiResponseDto(result, 'Paystack payment checkout session initialized');
+  }
+
+  @Get('invoices/:id/verify-payment/:reference')
+  @ApiOperation({
+    summary: 'Verify Paystack Payment for Invoice (Step 16)',
+    description:
+      'Queries Paystack API to verify transaction reference. Upon confirmation, marks invoice as PAID, settles balance, and issues payment receipt.',
+  })
+  @ApiParam({ name: 'id', description: 'Invoice ID' })
+  @ApiParam({ name: 'reference', description: 'Paystack payment transaction reference' })
+  @ApiResponse({
+    status: 200,
+    description: 'Payment verified and invoice settled',
+  })
+  async verifyInvoicePayment(
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') invoiceId: string,
+    @Param('reference') reference: string,
+  ) {
+    const result = await this.billingService.verifyInvoicePayment(
+      pscId,
+      invoiceId,
+      reference,
+    );
+    return new ApiResponseDto(result, 'Invoice payment verified and balance cleared');
+  }
+
+  @Post('subscription/initialize')
+  @ApiOperation({
+    summary: 'Initialize Paystack Checkout for PSC Multi-Site Product Activation (Step 3)',
+    description:
+      'Initiates an online Paystack payment session for an eligible PSC to activate their multi-site platform license (Monthly or Annual frequency).',
+  })
+  @ApiResponse({
+    status: 201,
+    description: 'Subscription checkout session created',
+    type: PaystackPaymentInitResultDto,
+  })
+  async initializeSubscriptionPayment(
+    @Body() dto: InitializeSubscriptionPaymentDto,
+  ) {
+    const result = await this.billingService.initializeSubscriptionPayment(dto);
+    return new ApiResponseDto(result, 'Subscription payment initialized on Paystack');
+  }
+
+  @Get('subscription/verify/:reference')
+  @ApiOperation({
+    summary: 'Verify Paystack Payment and Activate Multi-Site Subscription (Step 3)',
+    description:
+      'Verifies the PSC subscription transaction with Paystack and immediately unlocks the dedicated multi-site PSC workspace upon payment confirmation.',
+  })
+  @ApiQuery({ name: 'pscId', required: true, description: 'PSC Company ID' })
+  @ApiParam({ name: 'reference', description: 'Paystack transaction reference' })
+  @ApiResponse({
+    status: 200,
+    description: 'Subscription verified and product activated',
+  })
+  async verifySubscriptionPayment(
+    @Query('pscId') pscId: string,
+    @Param('reference') reference: string,
+  ) {
+    const result = await this.billingService.verifySubscriptionPayment(
+      pscId,
+      reference,
+    );
+    return new ApiResponseDto(
+      result,
+      'Subscription payment verified. Multi-site product workspace activated.',
+    );
+  }
+
+  @Post('webhook')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Paystack Webhook Endpoint',
+    description:
+      'Receives and reconciles asynchronous Paystack events (e.g. charge.success) with cryptographic HMAC-SHA512 signature verification.',
+  })
+  @ApiResponse({ status: 200, description: 'Webhook processed successfully' })
+  async handleWebhook(
+    @Headers('x-paystack-signature') signature: string,
+    @Body() payload: any,
+    @Req() req?: RawBodyRequest<Request>,
+  ) {
+    const result = await this.billingService.handleWebhook(
+      signature,
+      payload,
+      req?.rawBody,
+    );
+    return result;
+  }
+
+  @Get('transactions')
+  @ApiOperation({
+    summary: 'List Paystack Gateway Transactions',
+    description: 'Audits payment gateway activity, statuses, and transaction references.',
+  })
+  @ApiQuery({ name: 'pscId', required: false })
+  async listTransactions(@Query('pscId') pscId?: string) {
+    const txs = this.billingService.listTransactions(pscId);
+    return new ApiResponseDto(txs, 'Paystack transactions fetched');
   }
 }

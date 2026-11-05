@@ -3,7 +3,9 @@ import {
   Inject,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { PrismaService } from '../../../common/prisma/prisma.service';
 import { Incident, IncidentActionLog } from '../interfaces/incident.interface';
 import {
   ReportIncidentDto,
@@ -22,6 +24,7 @@ export class IncidentsService {
   constructor(
     private readonly workforceService: WorkforceService,
     @Inject(GRANTS_PORT) private readonly grantsPort: IGrantsPort,
+    @Optional() private readonly prisma?: PrismaService,
   ) {
     // Seed sample incident for OderaSafe Estate
     const defaultPscId = 'psc-secureforce-001';

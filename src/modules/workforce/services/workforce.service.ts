@@ -3,7 +3,9 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
   GuardProfile,
   EquipmentRecord,
@@ -27,7 +29,7 @@ export class WorkforceService {
   // In-memory store; will be backed by Hub/PSC DB schema
   private guards: Map<string, GuardProfile> = new Map();
 
-  constructor() {
+  constructor(@Optional() private readonly prisma?: PrismaService) {
     // Seed initial guards for development and FE inspection
     const defaultPscId = 'psc-secureforce-001';
     const seedGuard1: GuardProfile = {
@@ -242,6 +244,40 @@ export class WorkforceService {
     };
 
     this.guards.set(id, newGuard);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscGuard.create({
+          data: {
+            id,
+            pscId,
+            firstName: newGuard.firstName,
+            lastName: newGuard.lastName,
+            employeeReferenceNumber: newGuard.employeeReferenceNumber,
+            phone: newGuard.phone,
+            email: newGuard.email,
+            address: newGuard.address,
+            employmentStatus: 'ACTIVE',
+            licenceNumber: newGuard.licence.licenceNumber,
+            licenceIssuingAuthority: newGuard.licence.issuingAuthority,
+            licenceIssueDate: newGuard.licence.issueDate,
+            licenceExpiryDate: newGuard.licence.expiryDate,
+            isEligibleForDeployment: newGuard.isEligibleForDeployment,
+            guarantorName: newGuard.guarantor.fullName,
+            guarantorPhone: newGuard.guarantor.phone,
+            guarantorEmail: newGuard.guarantor.email,
+            guarantorAddress: newGuard.guarantor.address,
+            guarantorRelationship: newGuard.guarantor.relationship,
+            equipmentIssued: newGuard.equipment as any,
+            trainingRecords: newGuard.trainings as any,
+            performanceScorecards: newGuard.scorecards as any,
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return newGuard;
   }
 
@@ -292,6 +328,40 @@ export class WorkforceService {
     };
 
     this.guards.set(id, newGuard);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscGuard.create({
+          data: {
+            id,
+            pscId,
+            firstName: newGuard.firstName,
+            lastName: newGuard.lastName,
+            employeeReferenceNumber: newGuard.employeeReferenceNumber,
+            phone: newGuard.phone,
+            email: newGuard.email,
+            address: newGuard.address,
+            employmentStatus: 'ACTIVE',
+            licenceNumber: newGuard.licence.licenceNumber,
+            licenceIssuingAuthority: newGuard.licence.issuingAuthority,
+            licenceIssueDate: newGuard.licence.issueDate,
+            licenceExpiryDate: newGuard.licence.expiryDate,
+            isEligibleForDeployment: newGuard.isEligibleForDeployment,
+            guarantorName: newGuard.guarantor.fullName,
+            guarantorPhone: newGuard.guarantor.phone,
+            guarantorEmail: newGuard.guarantor.email,
+            guarantorAddress: newGuard.guarantor.address,
+            guarantorRelationship: newGuard.guarantor.relationship,
+            equipmentIssued: newGuard.equipment as any,
+            trainingRecords: newGuard.trainings as any,
+            performanceScorecards: newGuard.scorecards as any,
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return newGuard;
   }
 

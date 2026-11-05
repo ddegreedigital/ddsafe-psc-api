@@ -36,7 +36,9 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
   });
 
   afterAll(async () => {
-    await app.close();
+    if (app) {
+      await app.close();
+    }
   });
 
   // Criteria 1: A PSC registers successfully
@@ -376,6 +378,51 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
     expect(invRes.body.data.status).toBe('ISSUED');
     expect(invRes.body.data.taxAmount).toBeGreaterThan(0); // 7.5% VAT verified
     invoiceId = invRes.body.data.id;
+  });
+
+  // Criteria 15b: Paystack checkout initialization, verification and settlement
+  it('15b. Paystack invoice checkout initialization, payment verification, and webhook reconciliation', async () => {
+    const activePscId = 'psc-secureforce-001';
+
+    // 1. Initialize Paystack checkout for invoice
+    const initRes = await request(app.getHttpServer())
+      .post(`/api/v1/billing/invoices/${invoiceId}/initialize-payment?pscId=${activePscId}`)
+      .send({
+        email: 'accounts@oderasafe.ng',
+      })
+      .expect(201);
+
+    expect(initRes.body.data.authorizationUrl).toContain('https://checkout.paystack.com/');
+    expect(initRes.body.data.reference).toBeDefined();
+    const payReference = initRes.body.data.reference;
+
+    // 2. Verify Paystack payment and clear invoice balance
+    const verifyRes = await request(app.getHttpServer())
+      .get(`/api/v1/billing/invoices/${invoiceId}/verify-payment/${payReference}?pscId=${activePscId}`)
+      .expect(200);
+
+    expect(verifyRes.body.data.invoice.status).toBe('PAID');
+    expect(verifyRes.body.data.invoice.balanceDue).toBe(0);
+    expect(verifyRes.body.data.invoice.paymentMethod).toBe('PAYSTACK');
+
+    // 3. Webhook handling
+    await request(app.getHttpServer())
+      .post('/api/v1/billing/webhook')
+      .set('x-paystack-signature', 'test-signature')
+      .send({
+        event: 'charge.success',
+        data: {
+          reference: `TEST-WEBHOOK-${Date.now()}`,
+          amount: 150000000,
+          currency: 'NGN',
+          metadata: {
+            type: 'PSC_PRODUCT_ACTIVATION',
+            pscId: activePscId,
+            billingFrequency: 'ANNUAL',
+          },
+        },
+      })
+      .expect(200);
   });
 
   // Criteria 16, 17 & 18: Contract termination revokes grant immediately
