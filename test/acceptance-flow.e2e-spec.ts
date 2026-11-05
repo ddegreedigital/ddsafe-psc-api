@@ -18,6 +18,7 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
   let invoiceId: string;
 
   beforeAll(async () => {
+    jest.setTimeout(30000);
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();

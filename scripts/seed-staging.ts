@@ -1,0 +1,124 @@
+import * as dotenv from 'dotenv';
+dotenv.config();
+
+import { PrismaPg } from '@prisma/adapter-pg';
+import { Pool } from 'pg';
+import { PrismaClient } from '@prisma/client';
+
+async function seed() {
+  const dbUrl = process.env.DATABASE_URL;
+  if (!dbUrl) {
+    console.error('DATABASE_URL is not set');
+    process.exit(1);
+  }
+
+  const pool = new Pool({ connectionString: dbUrl });
+  const adapter = new PrismaPg(pool);
+  const prisma = new PrismaClient({ adapter });
+
+  console.log('🌱 Starting staging database seeding...');
+
+  try {
+    // 1. Ensure estate-oderasafe exists
+    const estate = await prisma.estate.upsert({
+      where: { id: 'estate-oderasafe' },
+      update: {},
+      create: {
+        id: 'estate-oderasafe',
+        name: 'OderaSafe Estate',
+        address: '1 Odera Close, Lekki Phase 2, Lagos',
+        totalHouses: 200,
+        settings: { timezone: 'Africa/Lagos' },
+      },
+    });
+    console.log(`✅ Estate seeded: ${estate.id} (${estate.name})`);
+
+    // 2. Ensure baseline PSC company exists
+    const pscCompany = await prisma.pscCompany.upsert({
+      where: { id: 'psc-secureforce-001' },
+      update: {
+        legalCompanyName: 'SecureForce Security Services Ltd',
+        tradingName: 'SecureForce PSC',
+        companyRegistrationNumber: 'RC-1234567',
+        nscdcLicenceNumber: 'NSCDC/SEC/2024/9981',
+        businessEmail: 'contact@secureforce.ng',
+        businessPhone: '+2348012345678',
+        country: 'Nigeria',
+        state: 'Lagos',
+        city: 'Ikeja',
+        businessAddress: 'Plot 14, Commercial Avenue, Ikeja',
+        primaryColor: '#1A365D',
+        verificationStatus: 'VERIFIED',
+        activeEstateCount: 3,
+        eligibleForMultiSite: true,
+        isActivated: true,
+      },
+      create: {
+        id: 'psc-secureforce-001',
+        legalCompanyName: 'SecureForce Security Services Ltd',
+        tradingName: 'SecureForce PSC',
+        companyRegistrationNumber: 'RC-1234567',
+        nscdcLicenceNumber: 'NSCDC/SEC/2024/9981',
+        businessEmail: 'contact@secureforce.ng',
+        businessPhone: '+2348012345678',
+        country: 'Nigeria',
+        state: 'Lagos',
+        city: 'Ikeja',
+        businessAddress: 'Plot 14, Commercial Avenue, Ikeja',
+        primaryColor: '#1A365D',
+        verificationStatus: 'VERIFIED',
+        activeEstateCount: 3,
+        eligibleForMultiSite: true,
+        isActivated: true,
+      },
+    });
+    console.log(`✅ PSC Company seeded: ${pscCompany.id} (${pscCompany.legalCompanyName})`);
+
+    // 3. Ensure standard service categories exist
+    const categories = [
+      {
+        id: 'srv-001',
+        pscId: 'psc-secureforce-001',
+        name: 'Standard Perimeter Guard (12hr Shift)',
+        description: 'Physical static guard for estate perimeters and internal beats',
+        basePrice: 100000,
+        unit: 'PER_GUARD_PER_MONTH',
+      },
+      {
+        id: 'srv-002',
+        pscId: 'psc-secureforce-001',
+        name: 'Main Gate Access Control Officer (24/7 Cover)',
+        description: 'Dedicated access control officer managing visitor clearance and vehicle logs',
+        basePrice: 125000,
+        unit: 'PER_GUARD_PER_MONTH',
+      },
+      {
+        id: 'srv-003',
+        pscId: 'psc-secureforce-001',
+        name: 'Patrol Response Vehicle & Armed Escort Unit',
+        description: 'Mobile motorized patrol unit for rapid emergency dispatch and SOS backup',
+        basePrice: 350000,
+        unit: 'FIXED_MONTHLY',
+      },
+    ];
+
+    for (const cat of categories) {
+      await prisma.pscServiceCategory.upsert({
+        where: { id: cat.id },
+        update: cat,
+        create: cat,
+      });
+    }
+    console.log(`✅ Seeded ${categories.length} PSC Service Categories`);
+
+    console.log('🎉 Seeding completed successfully!');
+  } catch (error) {
+    console.error('❌ Seeding failed:', error);
+    process.exit(1);
+  } finally {
+    await prisma.$disconnect();
+    await pool.end();
+  }
+}
+
+seed();
