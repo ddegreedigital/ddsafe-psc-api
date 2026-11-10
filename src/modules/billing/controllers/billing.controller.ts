@@ -30,6 +30,7 @@ import {
   PaystackPaymentVerifyResultDto,
 } from '../dto/paystack.dto';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
+import { Public } from '../../../common/decorators/public.decorator';
 
 @ApiTags('Contracts & Billing')
 @ApiBearerAuth()
@@ -190,6 +191,7 @@ export class BillingController {
     );
   }
 
+  @Public()
   @Post('webhook')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({

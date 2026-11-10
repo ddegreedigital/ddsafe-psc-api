@@ -2179,10 +2179,11 @@ model PscCompany {
 model PscUser {
   id                    String      @id @default(uuid())
   pscId                 String
+  identityId            String?     @unique
   fullName              String
   email                 String      @unique
   phone                 String
-  passwordHash          String
+  passwordHash          String?
   jobTitle              String
   role                  PscRole     @default(PSC_SUPER_ADMIN)
   isActive              Boolean     @default(true)

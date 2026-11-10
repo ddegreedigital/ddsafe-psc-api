@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { AuthService } from '../../auth/services/auth.service';
 import { RegisterPscDto, ActivateProductDto } from '../dto/register-psc.dto';
 import { PscVerificationStatus } from '../../../common/enums/status.enum';
 
@@ -29,6 +30,8 @@ export interface PscCompany {
   eligibilityCheckedAt?: Date;
   isActivated: boolean;
   createdAt: Date;
+  adminUser?: Record<string, unknown>;
+  identityOnboarding?: Record<string, unknown>;
 }
 
 @Injectable()
@@ -39,6 +42,7 @@ export class PscCompanyService {
   constructor(
     private readonly configService: ConfigService,
     private readonly prisma: PrismaService,
+    private readonly authService: AuthService,
   ) {
     this.minQualifyingEstates = Number(
       this.configService.get<number>('MIN_QUALIFYING_ESTATES', 3),
@@ -133,8 +137,8 @@ export class PscCompanyService {
     this.companies.set(id, newCompany);
 
     if (this.prisma.isDbConnected) {
-      try {
-        await this.prisma.pscCompany.create({
+      await this.prisma.$transaction(async (tx) => {
+        await tx.pscCompany.create({
           data: {
             id,
             legalCompanyName: newCompany.legalCompanyName,
@@ -155,9 +159,43 @@ export class PscCompanyService {
             isActivated: false,
           },
         });
-      } catch {
-        // Fallback uses in-memory
-      }
+
+        const { user, onboarding } =
+          await this.authService.registerInitialAdmin(
+            {
+              pscId: id,
+              fullName: dto.adminFullName,
+              email: dto.adminEmail,
+              phone: dto.adminPhone,
+              jobTitle: dto.adminJobTitle,
+              password: dto.adminPassword,
+              termsAccepted: dto.termsAccepted,
+              privacyPolicyAccepted: dto.privacyPolicyAccepted,
+            },
+            tx,
+          );
+        newCompany.adminUser = user as unknown as Record<string, unknown>;
+        newCompany.identityOnboarding = onboarding as unknown as Record<
+          string,
+          unknown
+        >;
+      });
+    } else {
+      const { user, onboarding } = await this.authService.registerInitialAdmin({
+        pscId: id,
+        fullName: dto.adminFullName,
+        email: dto.adminEmail,
+        phone: dto.adminPhone,
+        jobTitle: dto.adminJobTitle,
+        password: dto.adminPassword,
+        termsAccepted: dto.termsAccepted,
+        privacyPolicyAccepted: dto.privacyPolicyAccepted,
+      });
+      newCompany.adminUser = user as unknown as Record<string, unknown>;
+      newCompany.identityOnboarding = onboarding as unknown as Record<
+        string,
+        unknown
+      >;
     }
 
     return newCompany;

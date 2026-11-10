@@ -3,12 +3,14 @@ import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { PscCompanyService } from '../services/psc-company.service';
 import { RegisterPscDto, ActivateProductDto } from '../dto/register-psc.dto';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
+import { Public } from '../../../common/decorators/public.decorator';
 
 @ApiTags('PSC Company & Activation')
 @Controller('psc')
 export class PscCompanyController {
   constructor(private readonly pscCompanyService: PscCompanyService) {}
 
+  @Public()
   @Post('register')
   @ApiOperation({
     summary: 'Register PSC Company (Step 1)',

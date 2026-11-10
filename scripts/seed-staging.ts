@@ -1,9 +1,26 @@
 import * as dotenv from 'dotenv';
 dotenv.config();
 
+import * as crypto from 'crypto';
 import { PrismaPg } from '@prisma/adapter-pg';
 import { Pool } from 'pg';
 import { PrismaClient } from '@prisma/client';
+
+function hashPassword(password: string): string {
+  const N = 32768;
+  const r = 8;
+  const p = 1;
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto
+    .scryptSync(password, salt, 64, {
+      N,
+      r,
+      p,
+      maxmem: 64 * 1024 * 1024,
+    })
+    .toString('hex');
+  return `scrypt$${N}$${r}$${p}$${salt}$${derived}`;
+}
 
 async function seed() {
   const dbUrl = process.env.DATABASE_URL;
@@ -110,6 +127,54 @@ async function seed() {
       });
     }
     console.log(`✅ Seeded ${categories.length} PSC Service Categories`);
+
+    // 4. Seed baseline PSC Users (PSC_SUPER_ADMIN and SUPREME_GUARD)
+    const defaultPasswordHash = hashPassword('SecureP@ssw0rd2026');
+    const pscUsers = [
+      {
+        id: 'user-psc-admin-001',
+        pscId: 'psc-secureforce-001',
+        fullName: 'Adeyemi Balogun',
+        email: 'admin@secureforce.ng',
+        phone: '+2348012345678',
+        passwordHash: defaultPasswordHash,
+        jobTitle: 'Managing Director',
+        role: 'PSC_SUPER_ADMIN' as const,
+        isActive: true,
+        termsAccepted: true,
+        privacyPolicyAccepted: true,
+      },
+      {
+        id: 'user-psc-supreme-001',
+        pscId: 'psc-secureforce-001',
+        fullName: 'Commander Musa Danjuma',
+        email: 'supreme.guard@secureforce.ng',
+        phone: '+2348023456789',
+        passwordHash: defaultPasswordHash,
+        jobTitle: 'Chief Operations Officer (Supreme Guard)',
+        role: 'SUPREME_GUARD' as const,
+        isActive: true,
+        termsAccepted: true,
+        privacyPolicyAccepted: true,
+      },
+    ];
+
+    for (const u of pscUsers) {
+      await prisma.pscUser.upsert({
+        where: { email: u.email },
+        update: {
+          pscId: u.pscId,
+          fullName: u.fullName,
+          phone: u.phone,
+          passwordHash: u.passwordHash,
+          jobTitle: u.jobTitle,
+          role: u.role,
+          isActive: u.isActive,
+        },
+        create: u,
+      });
+    }
+    console.log(`✅ Seeded ${pscUsers.length} PSC Users (admin@secureforce.ng, supreme.guard@secureforce.ng)`);
 
     console.log('🎉 Seeding completed successfully!');
   } catch (error) {

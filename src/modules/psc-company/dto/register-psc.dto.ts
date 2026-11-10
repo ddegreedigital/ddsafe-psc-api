@@ -5,6 +5,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  MaxLength,
   MinLength,
 } from 'class-validator';
 
@@ -89,9 +90,10 @@ export class RegisterPscDto {
   @IsNotEmpty()
   adminPhone: string;
 
-  @ApiProperty({ example: 'SecureP@ssw0rd2026', minLength: 8 })
+  @ApiProperty({ example: 'SecureP@ssw0rd2026', minLength: 12, maxLength: 128 })
   @IsString()
-  @MinLength(8)
+  @MinLength(12)
+  @MaxLength(128)
   adminPassword: string;
 
   // Acceptance (Step 1 lines 47-48)

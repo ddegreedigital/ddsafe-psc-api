@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { PrismaModule } from './common/prisma/prisma.module';
+import { AuthModule } from './modules/auth/auth.module';
 import { GrantsModule } from './modules/grants/grants.module';
 import { PscCompanyModule } from './modules/psc-company/psc-company.module';
 import { PortfolioModule } from './modules/portfolio/portfolio.module';
@@ -26,6 +27,7 @@ import { AdminModule } from './modules/admin/admin.module';
       envFilePath: '.env',
     }),
     PrismaModule,
+    AuthModule,
     HealthModule,
     AccessAuditModule,
     GrantsModule,

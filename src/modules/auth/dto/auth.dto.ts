@@ -1,0 +1,120 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  IsEmail,
+  IsEnum,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
+import { UserRole } from '../../../common/enums/role.enum';
+
+export class LoginDto {
+  @ApiProperty({ example: 'admin@secureforce.ng' })
+  @IsEmail()
+  email: string;
+
+  @ApiProperty({ example: 'SecureP@ssw0rd2026', minLength: 8 })
+  @IsString()
+  @IsNotEmpty()
+  password: string;
+}
+
+export class RefreshTokenDto {
+  @ApiProperty({ example: 'rt_9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c' })
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(20)
+  refreshToken: string;
+}
+
+export class VerifyEmailDto {
+  @ApiProperty({ example: 'admin@secureforce.ng' })
+  @IsEmail()
+  email: string;
+
+  @ApiProperty({ example: '123456', description: '6-digit verification code sent by DDSafe Identity Service' })
+  @IsString()
+  @Matches(/^\d{6}$/, { message: 'code must be a 6-digit numeric string' })
+  code: string;
+}
+
+export class SetupPasswordDto {
+  @ApiProperty({ example: 'pst_1234567890abcdef1234567890abcdef' })
+  @IsString()
+  @MinLength(20)
+  token: string;
+
+  @ApiProperty({ example: 'StrongPassword#2026', minLength: 12, maxLength: 128 })
+  @IsString()
+  @MinLength(12)
+  @MaxLength(128)
+  password: string;
+}
+
+export class ForgotPasswordDto {
+  @ApiProperty({ example: 'admin@secureforce.ng' })
+  @IsEmail()
+  email: string;
+}
+
+export class ResetPasswordDto {
+  @ApiProperty({ example: 'prt_1234567890abcdef1234567890abcdef' })
+  @IsString()
+  @MinLength(20)
+  token: string;
+
+  @ApiProperty({ example: 'NewStrongPassword#2026', minLength: 12, maxLength: 128 })
+  @IsString()
+  @MinLength(12)
+  @MaxLength(128)
+  password: string;
+}
+
+export class InvitePscUserDto {
+  @ApiProperty({ example: 'Chinedu Okafor' })
+  @IsString()
+  @IsNotEmpty()
+  fullName: string;
+
+  @ApiProperty({ example: 'supreme.guard@secureforce.ng' })
+  @IsEmail()
+  email: string;
+
+  @ApiProperty({ example: '+2348031112233' })
+  @IsString()
+  @IsNotEmpty()
+  phone: string;
+
+  @ApiProperty({ example: 'Chief Operations Officer / Supreme Guard' })
+  @IsString()
+  @IsNotEmpty()
+  jobTitle: string;
+
+  @ApiProperty({
+    enum: [
+      UserRole.PSC_SUPER_ADMIN,
+      UserRole.SUPREME_GUARD,
+      UserRole.PSC_ADMIN,
+      UserRole.PSC_BILLING_ADMIN,
+    ],
+    example: UserRole.SUPREME_GUARD,
+  })
+  @IsEnum(UserRole)
+  role: UserRole;
+
+  @ApiPropertyOptional({
+    example: 'TempPass#2026!',
+    minLength: 12,
+    maxLength: 128,
+    description: 'Optional initial password for local staging fallback before Identity Service credentials are live',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(12)
+  @MaxLength(128)
+  password?: string;
+}
+
