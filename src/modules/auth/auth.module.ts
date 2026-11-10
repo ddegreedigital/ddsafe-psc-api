@@ -5,6 +5,10 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../../common/guards/roles.guard';
 import { AuthController } from './controllers/auth.controller';
 import { AuthService } from './services/auth.service';
+import {
+  ESTATE_ADMIN_RESOLVER,
+  PrismaEstateAdminResolverService,
+} from './services/estate-admin-resolver.service';
 import { IdentityClientService } from './services/identity-client.service';
 
 @Global()
@@ -16,10 +20,20 @@ import { IdentityClientService } from './services/identity-client.service';
     AuthRateLimitGuard,
     RolesGuard,
     {
+      provide: ESTATE_ADMIN_RESOLVER,
+      useClass: PrismaEstateAdminResolverService,
+    },
+    {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
     },
   ],
-  exports: [IdentityClientService, AuthService, AuthRateLimitGuard, RolesGuard],
+  exports: [
+    IdentityClientService,
+    AuthService,
+    AuthRateLimitGuard,
+    RolesGuard,
+    ESTATE_ADMIN_RESOLVER,
+  ],
 })
 export class AuthModule {}

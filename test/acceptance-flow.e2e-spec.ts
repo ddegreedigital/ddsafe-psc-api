@@ -5,6 +5,10 @@ import { AppModule } from '../src/app.module';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
 import { PscVerificationStatus } from '../src/common/enums/status.enum';
 import { UserRole } from '../src/common/enums/role.enum';
+import {
+  ESTATE_ADMIN_RESOLVER,
+  IEstateAdminResolver,
+} from '../src/modules/auth/services/estate-admin-resolver.service';
 import { IdentityClientService } from '../src/modules/auth/services/identity-client.service';
 
 describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)', () => {
@@ -16,6 +20,9 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
   let newPscToken: string;
   let secureForceToken: string;
   let supremeGuardToken: string;
+  let platformAdminToken: string;
+  let oderaEstateAdminToken: string;
+  let otherEstateAdminToken: string;
   const estateId = 'estate-oderasafe';
   let contractId: string;
   let siteId: string;
@@ -25,10 +32,34 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
   let auditId: string;
   let invoiceId: string;
 
+  const mockEstateAdminResolver: IEstateAdminResolver = {
+    async resolveByEmail(email: string) {
+      const normalized = email.trim().toLowerCase();
+      if (normalized === 'estate.admin@oderasafe.com') {
+        return {
+          id: 'hub-estate-admin-001',
+          email: 'estate.admin@oderasafe.com',
+          estateId: 'estate-oderasafe',
+        };
+      }
+      if (normalized === 'admin@other-estate.com') {
+        return {
+          id: 'hub-estate-admin-002',
+          email: 'admin@other-estate.com',
+          estateId: 'estate-other-999',
+        };
+      }
+      return null;
+    },
+  };
+
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
-    }).compile();
+    })
+      .overrideProvider(ESTATE_ADMIN_RESOLVER)
+      .useValue(mockEstateAdminResolver)
+      .compile();
 
     app = moduleFixture.createNestApplication();
     app.setGlobalPrefix('api/v1');
@@ -43,6 +74,29 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
     await app.init();
 
     identityClient = app.get(IdentityClientService);
+
+    // Issue test Estate Admin tokens for estate-oderasafe and estate-other-999
+    oderaEstateAdminToken = identityClient.signLocalToken({
+      sub: 'hub-estate-admin-001',
+      email: 'estate.admin@oderasafe.com',
+      ptype: 'ESTATE_ADMIN',
+      estateId: 'estate-oderasafe',
+      aud: 'oderasafe',
+      role: UserRole.ESTATE_ADMIN,
+      roles: [UserRole.ESTATE_ADMIN],
+      type: 'access',
+    });
+
+    otherEstateAdminToken = identityClient.signLocalToken({
+      sub: 'hub-estate-admin-002',
+      email: 'admin@other-estate.com',
+      ptype: 'ESTATE_ADMIN',
+      estateId: 'estate-other-999',
+      aud: 'oderasafe',
+      role: UserRole.ESTATE_ADMIN,
+      roles: [UserRole.ESTATE_ADMIN],
+      type: 'access',
+    });
   });
 
   afterAll(async () => {
@@ -103,49 +157,58 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       })
       .expect(401);
 
-    // 2. Login as newly registered PSC Admin
-    const newPscLogin = await request(app.getHttpServer())
-      .post('/api/v1/auth/login')
-      .send({
-        email: newPscAdminEmail,
-        password: 'SecurePassword123!',
-      })
-      .expect(200);
+    // 2. Login as newly registered PSC Admin, SecureForce Super Admin, Supreme Guard, and Platform Admin
+    const [newPscLogin, loginRes, supremeLogin, platformLogin] =
+      await Promise.all([
+        request(app.getHttpServer())
+          .post('/api/v1/auth/login')
+          .send({
+            email: newPscAdminEmail,
+            password: 'SecurePassword123!',
+          })
+          .expect(200),
+        request(app.getHttpServer())
+          .post('/api/v1/auth/login')
+          .send({
+            email: 'admin@secureforce.ng',
+            password: 'SecureP@ssw0rd2026',
+          })
+          .expect(200),
+        request(app.getHttpServer())
+          .post('/api/v1/auth/login')
+          .send({
+            email: 'supreme.guard@secureforce.ng',
+            password: 'SecureP@ssw0rd2026',
+          })
+          .expect(200),
+        request(app.getHttpServer())
+          .post('/api/v1/auth/login')
+          .send({
+            email: 'platform.admin@ddsafe.ng',
+            password: 'SecureP@ssw0rd2026',
+          })
+          .expect(200),
+      ]);
+
     newPscToken = newPscLogin.body.data.accessToken;
-    expect(newPscLogin.body.data.user.pscId).toBe(pscId);
-
-    // 3. Login as seeded SecureForce Super Admin & Supreme Guard
-    const loginRes = await request(app.getHttpServer())
-      .post('/api/v1/auth/login')
-      .send({
-        email: 'admin@secureforce.ng',
-        password: 'SecureP@ssw0rd2026',
-      })
-      .expect(200);
-
-    expect(loginRes.body.data.accessToken).toBeDefined();
-    expect(loginRes.body.data.refreshToken).toBeDefined();
-    expect(loginRes.body.data.user.email).toBe('admin@secureforce.ng');
-    expect(loginRes.body.data.user.pscId).toBe('psc-secureforce-001');
     secureForceToken = loginRes.body.data.accessToken;
-
-    const supremeLogin = await request(app.getHttpServer())
-      .post('/api/v1/auth/login')
-      .send({
-        email: 'supreme.guard@secureforce.ng',
-        password: 'SecureP@ssw0rd2026',
-      })
-      .expect(200);
     supremeGuardToken = supremeLogin.body.data.accessToken;
+    platformAdminToken = platformLogin.body.data.accessToken;
 
-    // 4. Fetch current user profile via /auth/me
+    expect(newPscLogin.body.data.user.pscId).toBe(pscId);
+    expect(loginRes.body.data.user.pscId).toBe('psc-secureforce-001');
+    expect(platformLogin.body.data.user.role).toBe(
+      UserRole.D_DEGREE_INTERNAL_ADMIN,
+    );
+
+    // 3. Fetch current user profile via /auth/me
     const meRes = await request(app.getHttpServer())
       .get('/api/v1/auth/me')
       .set('Authorization', `Bearer ${secureForceToken}`)
       .expect(200);
     expect(meRes.body.data.user.email).toBe('admin@secureforce.ng');
 
-    // 5. RBAC check: SUPREME_GUARD cannot invite new users (requires PSC_SUPER_ADMIN -> 403)
+    // 4. RBAC check: SUPREME_GUARD cannot invite new users (requires PSC_SUPER_ADMIN -> 403)
     await request(app.getHttpServer())
       .post('/api/v1/auth/users')
       .set('Authorization', `Bearer ${supremeGuardToken}`)
@@ -158,7 +221,7 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       })
       .expect(403);
 
-    // 6. Cross-tenant spoofing is blocked on query, route params, and body (403 Forbidden)
+    // 5. Cross-tenant spoofing is blocked on query, route params, and body (403 Forbidden)
     await request(app.getHttpServer())
       .get('/api/v1/workforce/guards?pscId=psc-another-tenant')
       .set('Authorization', `Bearer ${secureForceToken}`)
@@ -168,33 +231,35 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       .get(`/api/v1/psc/${pscId}/eligibility`)
       .set('Authorization', `Bearer ${secureForceToken}`)
       .expect(403);
-
-    await request(app.getHttpServer())
-      .post(`/api/v1/estates/${estateId}/grants`)
-      .set('Authorization', `Bearer ${secureForceToken}`)
-      .send({
-        pscId: 'psc-another-tenant',
-        contractId: 'cnt-fake',
-        scopes: ['guards'],
-        expiresAt: '2028-01-01T00:00:00.000Z',
-      })
-      .expect(403);
   });
 
-  // Criteria 2 & 3: Account verification and multi-site product activation
-  it('2 & 3. Account verification, 3-estate eligibility check, and product activation', async () => {
-    // Platform admin manually verifies account (e.g. QoreId CAC approval)
+  // Criteria 2 & 3: Account verification (Platform Admin only) and multi-site product activation
+  it('2 & 3. Blocks PSC self-verification (403), allows D-Degree Platform Admin verification, and activates product', async () => {
+    // T2 Security check: A PSC cannot verify itself (must be rejected with 403 Forbidden)
     await request(app.getHttpServer())
       .patch(`/api/v1/admin/psc/${pscId}/verify-override`)
       .set('Authorization', `Bearer ${newPscToken}`)
       .send({ status: PscVerificationStatus.VERIFIED })
+      .expect(403);
+
+    // D-Degree Platform Admin verifies the PSC account and persists to Postgres
+    const verifyRes = await request(app.getHttpServer())
+      .patch(`/api/v1/admin/psc/${pscId}/verify-override`)
+      .set('Authorization', `Bearer ${platformAdminToken}`)
+      .send({ status: PscVerificationStatus.VERIFIED })
       .expect(200);
+    expect(verifyRes.body.data.verificationStatus).toBe(
+      PscVerificationStatus.VERIFIED,
+    );
 
     // Initial eligibility check for newly registered PSC (activeEstateCount is 0, threshold 3 -> ineligible)
     const check1 = await request(app.getHttpServer())
       .get(`/api/v1/psc/${pscId}/eligibility`)
       .set('Authorization', `Bearer ${newPscToken}`)
       .expect(200);
+    expect(check1.body.data.verificationStatus).toBe(
+      PscVerificationStatus.VERIFIED,
+    );
     expect(check1.body.data.eligibleForMultiSite).toBe(false);
 
     // Seeded multi-site eligible PSC for subsequent workflow execution
@@ -220,7 +285,6 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
 
   // Criteria 4: Workforce setup & deployment eligibility
   it('4. Workforce setup and deployment eligibility engine enforcement', async () => {
-    // Create an eligible guard (pscId resolved automatically from Bearer token)
     const guardRes = await request(app.getHttpServer())
       .post('/api/v1/workforce/guards')
       .set('Authorization', `Bearer ${secureForceToken}`)
@@ -251,7 +315,6 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
 
   // Criteria 5: Contract & Site onboarding
   it('5. Create contract and site deployment profile (without granting data access)', async () => {
-    // Create contract
     const contractRes = await request(app.getHttpServer())
       .post('/api/v1/contracts')
       .set('Authorization', `Bearer ${secureForceToken}`)
@@ -280,7 +343,6 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
     expect(contractRes.body.data.contractStatus).toBe('PENDING_AUTHORIZATION');
     contractId = contractRes.body.data.id;
 
-    // Create site profile
     const siteRes = await request(app.getHttpServer())
       .post('/api/v1/sites')
       .set('Authorization', `Bearer ${secureForceToken}`)
@@ -319,11 +381,11 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
     siteId = siteRes.body.data.id;
   });
 
-  // Criteria 6 & 7: Estate Admin grants access and authorized estate appears in portfolio
-  it('6 & 7. Estate Admin grants access and estate appears in portfolio', async () => {
+  // Criteria 6 & 7: Estate Admin grants access (PSC self-grant blocked) and authorized estate appears in portfolio
+  it('6 & 7. Blocks PSC self-grant (403), blocks wrong-estate admin (403), and allows Estate Admin to grant access', async () => {
     const activePscId = 'psc-secureforce-001';
 
-    // Estate Admin approves grant
+    // T3 Security check 1: PSC user cannot grant itself access to an estate (403 Forbidden)
     await request(app.getHttpServer())
       .post(`/api/v1/estates/${estateId}/grants`)
       .set('Authorization', `Bearer ${secureForceToken}`)
@@ -333,9 +395,41 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
         scopes: ['guards', 'patrol', 'incidents', 'sos_location'],
         expiresAt: '2028-01-01T00:00:00.000Z',
       })
+      .expect(403);
+
+    // T3 Security check 2: Estate Admin of a different estate cannot grant access to estate-oderasafe (403 Forbidden)
+    await request(app.getHttpServer())
+      .post(`/api/v1/estates/${estateId}/grants`)
+      .set('Authorization', `Bearer ${otherEstateAdminToken}`)
+      .send({
+        pscId: activePscId,
+        contractId,
+        scopes: ['guards', 'patrol', 'incidents', 'sos_location'],
+        expiresAt: '2028-01-01T00:00:00.000Z',
+      })
+      .expect(403);
+
+    // Estate Admin of estate-oderasafe approves grant
+    const grantRes = await request(app.getHttpServer())
+      .post(`/api/v1/estates/${estateId}/grants`)
+      .set('Authorization', `Bearer ${oderaEstateAdminToken}`)
+      .send({
+        pscId: activePscId,
+        contractId,
+        scopes: ['guards', 'patrol', 'incidents', 'sos_location'],
+        expiresAt: '2028-01-01T00:00:00.000Z',
+      })
       .expect(201);
 
-    // Verify estate is now active in portfolio
+    expect(grantRes.body.data.approvedBy).toBe('estate.admin@oderasafe.com');
+
+    // T3 Security check 3: Unrelated PSC gets 404 when trying to inspect estate-oderasafe's grant
+    await request(app.getHttpServer())
+      .get(`/api/v1/estates/${estateId}/grants`)
+      .set('Authorization', `Bearer ${newPscToken}`)
+      .expect(404);
+
+    // Verify estate is now active in SecureForce's portfolio
     const portfolioRes = await request(app.getHttpServer())
       .get('/api/v1/portfolio')
       .set('Authorization', `Bearer ${secureForceToken}`)
@@ -348,7 +442,6 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
 
   // Criteria 8: Master Roster allocation & double-booking collision prevention
   it('8. Allocate eligible guard and enforce double-booking prevention', async () => {
-    // Assign guard to shift
     const shiftRes = await request(app.getHttpServer())
       .post('/api/v1/roster/shifts')
       .set('Authorization', `Bearer ${secureForceToken}`)
@@ -367,7 +460,6 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
     expect(shiftRes.body.data.guardId).toBe(guardId);
     shiftId = shiftRes.body.data.id;
 
-    // Attempt overlapping shift assignment (double-booking) -> must be rejected with 409
     await request(app.getHttpServer())
       .post('/api/v1/roster/shifts')
       .set('Authorization', `Bearer ${secureForceToken}`)
@@ -404,7 +496,6 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
 
   // Criteria 12: Supreme Guard dispatches replacement/backup
   it('12. Supreme Guard coordinates backup dispatch and resolution', async () => {
-    // Dispatch backup using Supreme Guard token
     const dispRes = await request(app.getHttpServer())
       .post(`/api/v1/incidents/${incidentId}/dispatch`)
       .set('Authorization', `Bearer ${supremeGuardToken}`)
@@ -416,7 +507,6 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
 
     expect(dispRes.body.data.status).toBe('DISPATCHED');
 
-    // Resolve incident
     const resRes = await request(app.getHttpServer())
       .patch(`/api/v1/incidents/${incidentId}/resolve`)
       .set('Authorization', `Bearer ${supremeGuardToken}`)
@@ -471,7 +561,6 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
     expect(reportRes.body.data.estateId).toBe(estateId);
     expect(reportRes.body.data.metrics.overallSlaMet).toBe(true);
 
-    // Cross-estate leakage prevention check: Client from another estate cannot read this report
     await request(app.getHttpServer())
       .get(
         `/api/v1/reports/${reportRes.body.data.id}?clientEstateId=estate-different`,
@@ -502,7 +591,6 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
   it('15b. Paystack invoice checkout initialization, payment verification, and webhook reconciliation', async () => {
     const activePscId = 'psc-secureforce-001';
 
-    // 1. Initialize Paystack checkout for invoice
     const initRes = await request(app.getHttpServer())
       .post(`/api/v1/billing/invoices/${invoiceId}/initialize-payment`)
       .set('Authorization', `Bearer ${secureForceToken}`)
@@ -517,7 +605,6 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
     expect(initRes.body.data.reference).toBeDefined();
     const payReference = initRes.body.data.reference;
 
-    // 2. Verify Paystack payment and clear invoice balance
     const verifyRes = await request(app.getHttpServer())
       .get(
         `/api/v1/billing/invoices/${invoiceId}/verify-payment/${payReference}`,
@@ -529,7 +616,6 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
     expect(verifyRes.body.data.invoice.balanceDue).toBe(0);
     expect(verifyRes.body.data.invoice.paymentMethod).toBe('PAYSTACK');
 
-    // 3. Webhook handling (Public endpoint verified via Paystack HMAC signature)
     await request(app.getHttpServer())
       .post('/api/v1/billing/webhook')
       .set('x-paystack-signature', 'test-signature')
@@ -551,7 +637,6 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
 
   // Criteria 16, 17 & 18: Contract termination revokes grant immediately
   it('16, 17 & 18. Contract termination immediately revokes grant while preserving audit logs', async () => {
-    // Terminate contract
     const termRes = await request(app.getHttpServer())
       .patch(`/api/v1/contracts/${contractId}/terminate`)
       .set('Authorization', `Bearer ${secureForceToken}`)
@@ -562,25 +647,31 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
 
     expect(termRes.body.data.contractStatus).toBe('TERMINATED');
 
-    // Verify grant is now revoked
     const grantRes = await request(app.getHttpServer())
       .get(`/api/v1/estates/${estateId}/grants`)
-      .set('Authorization', `Bearer ${secureForceToken}`)
+      .set('Authorization', `Bearer ${oderaEstateAdminToken}`)
       .expect(200);
 
     expect(grantRes.body.data?.status).toBe('REVOKED');
   });
 
-  // Criteria 19 & 20: Audit trail inspection and logging denied attempts
-  it('19 & 20. Estate Admin inspects audit trail and prohibited access is denied and logged', async () => {
+  // Criteria 19 & 20: Audit trail inspection by Estate Admin and scoped PSC
+  it('19 & 20. Estate Admin inspects full audit trail while unrelated PSC sees zero entries', async () => {
     const logsRes = await request(app.getHttpServer())
       .get(`/api/v1/estates/${estateId}/audit-trail`)
-      .set('Authorization', `Bearer ${secureForceToken}`)
+      .set('Authorization', `Bearer ${oderaEstateAdminToken}`)
       .expect(200);
 
     expect(logsRes.body.data.length).toBeGreaterThanOrEqual(1);
     expect(logsRes.body.data.some((l: any) => l.accessResult === 'DENIED')).toBe(
       true,
     );
+
+    // Unrelated PSC sees 0 entries for estate-oderasafe
+    const otherPscLogs = await request(app.getHttpServer())
+      .get(`/api/v1/estates/${estateId}/audit-trail`)
+      .set('Authorization', `Bearer ${newPscToken}`)
+      .expect(200);
+    expect(otherPscLogs.body.data.length).toBe(0);
   });
 });

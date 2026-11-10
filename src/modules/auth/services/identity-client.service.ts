@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
+import { PrincipalType } from '../../../common/decorators/current-user.decorator';
 import {
   ResetPasswordDto,
   SetupPasswordDto,
@@ -23,7 +24,11 @@ export interface IdentityTokenResponse {
 
 export interface OnboardingRequestResult {
   requestId: string;
-  state: 'identity_created' | 'authentication_required' | 'local_fallback';
+  state:
+    | 'identity_created'
+    | 'authentication_required'
+    | 'local_fallback'
+    | 'failed_retryable';
   identityId?: string;
   emailVerification?: 'pending' | 'pending_service_credentials';
 }
@@ -32,7 +37,9 @@ export interface DecodedJwtPayload {
   sub: string;
   jti?: string;
   email?: string;
+  ptype?: PrincipalType;
   pscId?: string;
+  estateId?: string;
   role?: string;
   roles?: string[];
   aud?: string | string[];
@@ -63,6 +70,7 @@ export class IdentityClientService {
   private readonly baseUrl: string;
   private readonly jwksUri: string;
   private readonly productAudience: string;
+  private readonly estateAudiences: string[];
   private readonly expectedIssuer?: string;
   private readonly serviceClientId?: string;
   private readonly serviceClientSecret?: string;
@@ -91,6 +99,15 @@ export class IdentityClientService {
       'IDENTITY_PRODUCT_AUDIENCE',
       'psc',
     );
+    const rawEstateAuds = this.configService.get<string>(
+      'IDENTITY_ESTATE_AUDIENCES',
+      'oderasafe,estate',
+    );
+    this.estateAudiences = rawEstateAuds
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+
     this.expectedIssuer = this.configService.get<string>('IDENTITY_ISSUER');
     this.serviceClientId = this.configService.get<string>(
       'IDENTITY_SERVICE_CLIENT_ID',
@@ -141,6 +158,23 @@ export class IdentityClientService {
 
   get isLocalFallbackAllowed(): boolean {
     return this.localFallbackEnabled;
+  }
+
+  get allowedGuardAudiences(): string[] {
+    return [this.productAudience, ...this.estateAudiences];
+  }
+
+  hasPscAudience(aud: string | string[] | undefined): boolean {
+    if (!aud) return false;
+    return Array.isArray(aud)
+      ? aud.includes(this.productAudience)
+      : aud === this.productAudience;
+  }
+
+  hasEstateAudience(aud: string | string[] | undefined): boolean {
+    if (!aud) return false;
+    const values = Array.isArray(aud) ? aud : [aud];
+    return values.some((a) => this.estateAudiences.includes(a));
   }
 
   /**
@@ -311,6 +345,7 @@ export class IdentityClientService {
   async verifyToken(
     token: string,
     expectedType: 'access' | 'refresh' = 'access',
+    allowedAudiences: string[] = [this.productAudience],
   ): Promise<DecodedJwtPayload> {
     const parts = token.split('.');
     if (parts.length !== 3) {
@@ -398,14 +433,15 @@ export class IdentityClientService {
       throw new UnauthorizedException('Token is not yet valid (nbf)');
     }
 
-    // 3. Validate product audience (`aud` must contain 'psc')
+    // 3. Validate product audience (`aud` must match one of allowedAudiences)
     const aud = payload.aud;
-    const hasValidAudience = Array.isArray(aud)
-      ? aud.includes(this.productAudience)
-      : aud === this.productAudience;
+    const tokenAudiences = Array.isArray(aud) ? aud : aud ? [aud] : [];
+    const hasValidAudience = tokenAudiences.some((a) =>
+      allowedAudiences.includes(a),
+    );
     if (!hasValidAudience) {
       throw new UnauthorizedException(
-        `Invalid token audience: expected "${this.productAudience}"`,
+        `Invalid token audience: expected "${allowedAudiences.join('" or "')}"`,
       );
     }
 
@@ -444,9 +480,9 @@ export class IdentityClientService {
     const payload = Buffer.from(
       JSON.stringify({
         jti: crypto.randomUUID(),
+        aud: this.productAudience,
         ...claims,
         iss: 'ddsafe-psc-local',
-        aud: this.productAudience,
         iat: now,
         exp: now + expiresInSeconds,
       }),
@@ -485,7 +521,6 @@ export class IdentityClientService {
 
     const parts = storedHash.split('$');
     if (parts.length === 6) {
-      // Parameterized format: scrypt$N$r$p$salt$hash
       const N = Number(parts[1]);
       const r = Number(parts[2]);
       const p = Number(parts[3]);
@@ -506,7 +541,6 @@ export class IdentityClientService {
     }
 
     if (parts.length === 3) {
-      // Legacy 3-part format: scrypt$salt$hash
       const [, salt, hash] = parts;
       if (!salt || !hash) return false;
       const derived = crypto.scryptSync(password, salt, 64);

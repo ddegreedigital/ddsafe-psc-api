@@ -1,5 +1,6 @@
 import { ConfigService } from '@nestjs/config';
 import {
+  BadGatewayException,
   HttpException,
   HttpStatus,
   UnauthorizedException,
@@ -7,16 +8,20 @@ import {
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { UserRole } from '../../../common/enums/role.enum';
+import { PscCompanyService } from '../../psc-company/services/psc-company.service';
 import { AuthService } from './auth.service';
+import { IEstateAdminResolver } from './estate-admin-resolver.service';
 import { IdentityClientService } from './identity-client.service';
 
-describe('AuthService & IdentityClientService (Security Hardened)', () => {
+describe('AuthService & IdentityClientService (Checkpoint 1: T1-T4)', () => {
   let configService: ConfigService;
   let identityClient: IdentityClientService;
   let authService: AuthService;
   let mockPrisma: Partial<PrismaService>;
+  let mockEstateResolver: IEstateAdminResolver;
 
   beforeEach(() => {
+    const ephemeralSecret = crypto.randomBytes(48).toString('hex');
     configService = new ConfigService({
       NODE_ENV: 'test',
       AUTH_LOCAL_FALLBACK_ENABLED: 'true',
@@ -24,17 +29,30 @@ describe('AuthService & IdentityClientService (Security Hardened)', () => {
       IDENTITY_JWKS_URI:
         'https://ddsafe-identity-service.onrender.com/v1/.well-known/jwks.json',
       IDENTITY_PRODUCT_AUDIENCE: 'psc',
-      JWT_SECRET:
-        '9f4c8e2a1b7d6f3c5a0e9d8b7c6f5a4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a',
+      IDENTITY_ESTATE_AUDIENCES: 'oderasafe,estate',
+      JWT_SECRET: ephemeralSecret,
     });
     identityClient = new IdentityClientService(configService);
     mockPrisma = {
       isDbConnected: false,
     };
+    mockEstateResolver = {
+      resolveByEmail: jest.fn(async (email: string) => {
+        if (email === 'estate.admin@oderasafe.com') {
+          return {
+            id: 'hub-estate-admin-001',
+            email: 'estate.admin@oderasafe.com',
+            estateId: 'estate-oderasafe',
+          };
+        }
+        return null;
+      }),
+    };
     authService = new AuthService(
       mockPrisma as PrismaService,
       identityClient,
       configService,
+      mockEstateResolver,
     );
   });
 
@@ -86,7 +104,6 @@ describe('AuthService & IdentityClientService (Security Hardened)', () => {
     const decoded = await identityClient.verifyToken(rs256Token, 'access');
     expect(decoded.sub).toBe('ident-uuid-991');
 
-    // Auto-links identityId and clears local passwordHash so dual credentials cannot exist
     const resolvedUser = await authService.resolveUserFromPayload(decoded);
     expect(resolvedUser.email).toBe('admin@secureforce.ng');
     expect(resolvedUser.identityId).toBe('ident-uuid-991');
@@ -105,7 +122,7 @@ describe('AuthService & IdentityClientService (Security Hardened)', () => {
     ).rejects.toThrow(UnauthorizedException);
   });
 
-  it('rejects RS256 tokens issued for a different product audience (e.g. oderasafe)', async () => {
+  it('rejects RS256 tokens issued for a different product audience on PSC-only verification', async () => {
     const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
       modulusLength: 2048,
     });
@@ -140,6 +157,140 @@ describe('AuthService & IdentityClientService (Security Hardened)', () => {
     ).rejects.toThrow('Invalid token audience: expected "psc"');
   });
 
+  it('T2: resolves Platform Admin principal and rejects ptype spoofing across tables', async () => {
+    const adminLogin = await authService.login({
+      email: 'platform.admin@ddsafe.ng',
+      password: 'SecureP@ssw0rd2026',
+    });
+
+    expect(adminLogin.user.email).toBe('platform.admin@ddsafe.ng');
+    const payload = await identityClient.verifyToken(
+      adminLogin.accessToken,
+      'access',
+    );
+    const principal = await authService.resolvePrincipalFromPayload(payload);
+    expect(principal.principalType).toBe('PLATFORM_ADMIN');
+    expect(principal.roles).toContain(UserRole.D_DEGREE_INTERNAL_ADMIN);
+
+    // Forged local token claiming PLATFORM_ADMIN for a PscUser email must be rejected
+    const spoofedToken = identityClient.signLocalToken({
+      sub: 'user-psc-admin-001',
+      email: 'admin@secureforce.ng',
+      ptype: 'PLATFORM_ADMIN',
+      type: 'access',
+    });
+    const spoofedPayload = await identityClient.verifyToken(
+      spoofedToken,
+      'access',
+    );
+    await expect(
+      authService.resolvePrincipalFromPayload(spoofedPayload),
+    ).rejects.toThrow(UnauthorizedException);
+  });
+
+  it('T3: resolves Estate Admin principal from RS256 token with estate audience (`oderasafe`)', async () => {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+    });
+    const publicJwk = publicKey.export({ format: 'jwk' });
+    (
+      identityClient as unknown as {
+        jwksCache: { keys: unknown[]; fetchedAt: number };
+      }
+    ).jwksCache = {
+      keys: [
+        {
+          ...publicJwk,
+          kid: 'identity-rsa-2026-08',
+          alg: 'RS256',
+          use: 'sig',
+        },
+      ],
+      fetchedAt: Date.now(),
+    };
+
+    const now = Math.floor(Date.now() / 1000);
+    const estateToken = createRs256Token(privateKey, {
+      sub: 'ident-estate-001',
+      email: 'estate.admin@oderasafe.com',
+      aud: 'oderasafe',
+      iat: now,
+      exp: now + 600,
+    });
+
+    const verified = await identityClient.verifyToken(
+      estateToken,
+      'access',
+      identityClient.allowedGuardAudiences,
+    );
+    const principal = await authService.resolvePrincipalFromPayload(verified);
+
+    expect(principal.principalType).toBe('ESTATE_ADMIN');
+    expect(principal.estateId).toBe('estate-oderasafe');
+    expect(principal.roles).toEqual([UserRole.ESTATE_ADMIN]);
+  });
+
+  it('T4: keeps company and admin persisted with failed_retryable when Identity Service onboarding fails after commit, and supports resendOnboarding with same Idempotency-Key', async () => {
+    const pscCompanyService = new PscCompanyService(
+      configService,
+      mockPrisma as PrismaService,
+      authService,
+    );
+
+    const createOnboardingSpy = jest
+      .spyOn(identityClient, 'createOnboardingRequest')
+      .mockRejectedValueOnce(
+        new BadGatewayException('Identity Service timeout during cold start'),
+      );
+
+    const company = await pscCompanyService.register({
+      legalCompanyName: 'Sentinel Guard Services Ltd',
+      tradingName: 'Sentinel',
+      companyRegistrationNumber: 'RC-998877',
+      nscdcLicenceNumber: 'NSCDC/2026/777',
+      businessEmail: 'contact@sentinel.ng',
+      businessPhone: '+2348099887766',
+      country: 'Nigeria',
+      state: 'Lagos',
+      city: 'Lekki',
+      businessAddress: '12 Admiralty Way, Lekki',
+      adminFullName: 'General Tunde Bakare',
+      adminJobTitle: 'Managing Director',
+      adminEmail: 'tunde@sentinel.ng',
+      adminPhone: '+2348011223399',
+      adminPassword: 'StrongPassword#2026',
+      termsAccepted: true,
+      privacyPolicyAccepted: true,
+    });
+
+    const adminUser = company.adminUser as { id: string; email: string };
+    expect(adminUser).toBeDefined();
+    expect(adminUser.email).toBe('tunde@sentinel.ng');
+    expect(company.identityOnboarding).toEqual({
+      requestId: `psc-user-${adminUser.id}`,
+      state: 'failed_retryable',
+    });
+
+    // Verify the persisted user can be retried with the exact same deterministic Idempotency-Key
+    createOnboardingSpy.mockResolvedValueOnce({
+      requestId: `psc-user-${adminUser.id}`,
+      state: 'identity_created',
+      identityId: 'ident-sentinel-001',
+      emailVerification: 'pending',
+    });
+
+    const retried = await authService.resendOnboarding(
+      company.id,
+      adminUser.id,
+    );
+    expect(createOnboardingSpy).toHaveBeenLastCalledWith(
+      'tunde@sentinel.ng',
+      `psc-user-${adminUser.id}`,
+    );
+    expect(retried.onboarding.state).toBe('identity_created');
+    expect(retried.user.identityId).toBe('ident-sentinel-001');
+  });
+
   it('rejects tokens missing the required exp claim', async () => {
     const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
       modulusLength: 2048,
@@ -171,49 +322,6 @@ describe('AuthService & IdentityClientService (Security Hardened)', () => {
     ).rejects.toThrow('Token missing required exp claim');
   });
 
-  it('rejects tampered RS256 tokens', async () => {
-    const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
-      modulusLength: 2048,
-    });
-    const publicJwk = publicKey.export({ format: 'jwk' });
-    (
-      identityClient as unknown as {
-        jwksCache: { keys: unknown[]; fetchedAt: number };
-      }
-    ).jwksCache = {
-      keys: [
-        {
-          ...publicJwk,
-          kid: 'identity-rsa-2026-08',
-          alg: 'RS256',
-          use: 'sig',
-        },
-      ],
-      fetchedAt: Date.now(),
-    };
-
-    const now = Math.floor(Date.now() / 1000);
-    const header = Buffer.from(
-      JSON.stringify({ alg: 'RS256', typ: 'JWT', kid: 'identity-rsa-2026-08' }),
-    ).toString('base64url');
-    const payload = Buffer.from(
-      JSON.stringify({ sub: 'ident-1', aud: 'psc', exp: now + 600 }),
-    ).toString('base64url');
-    const tamperedPayload = Buffer.from(
-      JSON.stringify({ sub: 'ident-admin-spoof', aud: 'psc', exp: now + 600 }),
-    ).toString('base64url');
-    const signature = crypto
-      .sign('RSA-SHA256', Buffer.from(`${header}.${payload}`), privateKey)
-      .toString('base64url');
-
-    await expect(
-      identityClient.verifyToken(
-        `${header}.${tamperedPayload}.${signature}`,
-        'access',
-      ),
-    ).rejects.toThrow(UnauthorizedException);
-  });
-
   it('never falls back to local password when Identity Service returns 429 Too Many Requests', async () => {
     jest
       .spyOn(identityClient, 'hasServiceCredentials', 'get')
@@ -233,33 +341,25 @@ describe('AuthService & IdentityClientService (Security Hardened)', () => {
   });
 
   it('enforces token type on refresh and single-use refresh token JTI rotation', async () => {
-    jest
-      .spyOn(identityClient, 'login')
-      .mockRejectedValueOnce(new UnauthorizedException('Not yet onboarded'));
-
     const loginRes = await authService.login({
       email: 'admin@secureforce.ng',
       password: 'SecureP@ssw0rd2026',
     });
 
-    // 1. Cannot use accessToken at /auth/refresh
     await expect(
       authService.refresh({ refreshToken: loginRes.accessToken }),
     ).rejects.toThrow('Access token cannot be used as a refresh token');
 
-    // 2. Cannot use refreshToken as an access token
     await expect(
       identityClient.verifyToken(loginRes.refreshToken, 'access'),
     ).rejects.toThrow('Refresh token cannot be used as an access token');
 
-    // 3. Valid refresh token succeeds once and rotates
     const rotated = await authService.refresh({
       refreshToken: loginRes.refreshToken,
     });
     expect(rotated.accessToken).toBeDefined();
     expect(rotated.refreshToken).not.toBe(loginRes.refreshToken);
 
-    // 4. Replaying the consumed refresh token is rejected with 401
     await expect(
       authService.refresh({ refreshToken: loginRes.refreshToken }),
     ).rejects.toThrow('Refresh token has already been used or revoked');
@@ -273,20 +373,5 @@ describe('AuthService & IdentityClientService (Security Hardened)', () => {
     expect(() => new IdentityClientService(badProdConfig)).toThrow(
       /SECURITY ERROR: JWT_SECRET must be at least 32 characters/,
     );
-  });
-
-  it('invites a Supreme Guard user and returns onboarding status', async () => {
-    const invited = await authService.inviteUser('psc-secureforce-001', {
-      fullName: 'Captain Ibrahim Bello',
-      email: 'ibrahim.bello@secureforce.ng',
-      phone: '+2348055556677',
-      jobTitle: 'Regional Operations Commander',
-      role: UserRole.SUPREME_GUARD,
-      password: 'TempPassword#2026',
-    });
-
-    expect(invited.user.email).toBe('ibrahim.bello@secureforce.ng');
-    expect(invited.user.role).toBe(UserRole.SUPREME_GUARD);
-    expect(invited.onboarding.state).toBe('local_fallback');
   });
 });

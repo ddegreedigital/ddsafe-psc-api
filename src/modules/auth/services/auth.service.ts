@@ -3,12 +3,20 @@ import {
   ConflictException,
   ForbiddenException,
   HttpException,
+  Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
+import * as crypto from 'crypto';
+import {
+  CurrentUserPayload,
+  PrincipalType,
+} from '../../../common/decorators/current-user.decorator';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { UserRole } from '../../../common/enums/role.enum';
 import {
@@ -20,6 +28,10 @@ import {
   SetupPasswordDto,
   VerifyEmailDto,
 } from '../dto/auth.dto';
+import {
+  ESTATE_ADMIN_RESOLVER,
+  IEstateAdminResolver,
+} from './estate-admin-resolver.service';
 import {
   DecodedJwtPayload,
   IdentityClientService,
@@ -43,16 +55,29 @@ export interface PscUserRecord {
   updatedAt: Date;
 }
 
+export interface PlatformAdminRecord {
+  id: string;
+  identityId?: string;
+  email: string;
+  fullName: string;
+  passwordHash?: string;
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export type PublicPscUser = Omit<PscUserRecord, 'passwordHash'>;
+export type PublicPlatformAdmin = Omit<PlatformAdminRecord, 'passwordHash'> & {
+  role: UserRole.D_DEGREE_INTERNAL_ADMIN;
+  principalType: 'PLATFORM_ADMIN';
+};
 
 @Injectable()
 export class AuthService {
-  /**
-   * In-memory store is ONLY populated in isolated unit tests (`NODE_ENV === 'test'`)
-   * when PostgreSQL is disconnected. In staging/production, PostgreSQL is the sole
-   * source of truth.
-   */
+  private readonly logger = new Logger(AuthService.name);
   private readonly testMemoryUsers: Map<string, PscUserRecord> = new Map();
+  private readonly testMemoryPlatformAdmins: Map<string, PlatformAdminRecord> =
+    new Map();
   private readonly consumedRefreshTokenJtis: Set<string> = new Set();
   private readonly isTestEnv: boolean;
 
@@ -60,6 +85,9 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly identityClient: IdentityClientService,
     private readonly configService: ConfigService,
+    @Optional()
+    @Inject(ESTATE_ADMIN_RESOLVER)
+    private readonly estateAdminResolver?: IEstateAdminResolver,
   ) {
     this.isTestEnv =
       this.configService.get<string>('NODE_ENV', 'development') === 'test';
@@ -108,30 +136,49 @@ export class AuthService {
       updatedAt: new Date(),
     };
 
+    const platformAdmin: PlatformAdminRecord = {
+      id: 'user-platform-admin-001',
+      email: 'platform.admin@ddsafe.ng',
+      fullName: 'D-Degree Platform Compliance Admin',
+      passwordHash: defaultPasswordHash,
+      isActive: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
     this.testMemoryUsers.set(superAdmin.id, superAdmin);
     this.testMemoryUsers.set(supremeGuard.id, supremeGuard);
+    this.testMemoryPlatformAdmins.set(platformAdmin.id, platformAdmin);
   }
 
   /**
-   * Authenticates a PSC user via DDSafe Identity Service (`product: "psc"`),
+   * Authenticates a PSC user or D-Degree Platform Admin via DDSafe Identity Service,
    * or falls back to local staging credentials strictly when:
    * 1. `AUTH_LOCAL_FALLBACK_ENABLED=true` and `NODE_ENV !== 'production'`
-   * 2. The user has not yet been linked to an Identity Service `identityId`
+   * 2. The account has not yet been linked to an Identity Service `identityId`
    * 3. The Identity Service did not reject with 429 Too Many Requests
    */
   async login(dto: LoginDto) {
     const normalizedEmail = dto.email.trim().toLowerCase();
-    const localUser = await this.findByEmail(normalizedEmail);
+    const localPscUser = await this.findByEmail(normalizedEmail);
+    const localPlatformAdmin = localPscUser
+      ? null
+      : await this.findPlatformAdminByEmail(normalizedEmail);
+
+    const hasLinkedIdentity = Boolean(
+      localPscUser?.identityId || localPlatformAdmin?.identityId,
+    );
+    const hasLocalPassword = Boolean(
+      localPscUser?.passwordHash || localPlatformAdmin?.passwordHash,
+    );
 
     const shouldTryIdentityServiceFirst =
       this.identityClient.hasServiceCredentials ||
       !this.identityClient.isLocalFallbackAllowed ||
-      !localUser ||
-      Boolean(localUser.identityId) ||
-      !localUser.passwordHash;
+      (!localPscUser && !localPlatformAdmin) ||
+      hasLinkedIdentity ||
+      !hasLocalPassword;
 
-    // 1. Attempt live DDSafe Identity Service login when service credentials are active
-    // or when the account is linked/managed by the Identity Service
     if (shouldTryIdentityServiceFirst) {
       try {
         const tokens = await this.identityClient.login(
@@ -142,23 +189,30 @@ export class AuthService {
           tokens.accessToken,
           'access',
         );
-        const user = await this.resolveOrLinkUser(payload, normalizedEmail);
+        const principal = await this.resolvePrincipalFromPayload(
+          payload,
+          normalizedEmail,
+        );
 
-        if (!user.isActive) {
-          throw new ForbiddenException('PSC user account is deactivated');
+        if (principal.principalType === 'PLATFORM_ADMIN') {
+          const admin = await this.findPlatformAdminById(principal.id);
+          return {
+            ...tokens,
+            authProvider: 'ddsafe-identity-service',
+            user: admin ? this.sanitizePlatformAdmin(admin) : principal,
+          };
         }
 
+        const pscUser = await this.findById(principal.id);
         return {
           ...tokens,
           authProvider: 'ddsafe-identity-service',
-          user: this.sanitizeUser(user),
+          user: pscUser ? this.sanitizeUser(pscUser) : principal,
         };
       } catch (identityErr) {
         if (identityErr instanceof ForbiddenException) {
           throw identityErr;
         }
-
-        // Never bypass Identity Service rate limiting (429) or non-auth errors when credentials are live
         if (
           identityErr instanceof HttpException &&
           identityErr.getStatus() === 429
@@ -179,41 +233,90 @@ export class AuthService {
     }
 
     // 2. Local staging fallback ONLY for accounts not yet linked to Identity Service (`!identityId`)
+    if (localPlatformAdmin) {
+      if (
+        localPlatformAdmin.identityId ||
+        !this.identityClient.verifyPassword(
+          dto.password,
+          localPlatformAdmin.passwordHash,
+        )
+      ) {
+        throw new UnauthorizedException('Invalid email or password');
+      }
+      if (!localPlatformAdmin.isActive) {
+        throw new ForbiddenException('Platform admin account is deactivated');
+      }
+
+      const expiresIn = 3600;
+      const accessToken = this.identityClient.signLocalToken(
+        {
+          sub: localPlatformAdmin.id,
+          email: localPlatformAdmin.email,
+          ptype: 'PLATFORM_ADMIN',
+          role: UserRole.D_DEGREE_INTERNAL_ADMIN,
+          roles: [UserRole.D_DEGREE_INTERNAL_ADMIN],
+          type: 'access',
+        },
+        expiresIn,
+      );
+      const refreshToken = this.identityClient.signLocalToken(
+        {
+          sub: localPlatformAdmin.id,
+          email: localPlatformAdmin.email,
+          ptype: 'PLATFORM_ADMIN',
+          role: UserRole.D_DEGREE_INTERNAL_ADMIN,
+          roles: [UserRole.D_DEGREE_INTERNAL_ADMIN],
+          type: 'refresh',
+        },
+        7 * 86400,
+      );
+
+      return {
+        accessToken,
+        tokenType: 'Bearer' as const,
+        expiresIn,
+        refreshToken,
+        authProvider: 'local-staging-fallback',
+        user: this.sanitizePlatformAdmin(localPlatformAdmin),
+      };
+    }
+
     if (
-      !localUser ||
-      localUser.identityId ||
+      !localPscUser ||
+      localPscUser.identityId ||
       !this.identityClient.verifyPassword(
         dto.password,
-        localUser.passwordHash,
+        localPscUser.passwordHash,
       )
     ) {
       throw new UnauthorizedException('Invalid email or password');
     }
 
-    // Check isActive only AFTER verifying the password to prevent user enumeration
-    if (!localUser.isActive) {
+    if (!localPscUser.isActive) {
       throw new ForbiddenException('PSC user account is deactivated');
     }
 
-    const expiresIn = 3600; // 1h access token
+    const expiresIn = 3600;
     const accessToken = this.identityClient.signLocalToken(
       {
-        sub: localUser.id,
-        email: localUser.email,
-        pscId: localUser.pscId,
-        role: localUser.role,
-        roles: [localUser.role],
+        sub: localPscUser.id,
+        email: localPscUser.email,
+        ptype: 'PSC_USER',
+        pscId: localPscUser.pscId,
+        role: localPscUser.role,
+        roles: [localPscUser.role],
         type: 'access',
       },
       expiresIn,
     );
     const refreshToken = this.identityClient.signLocalToken(
       {
-        sub: localUser.id,
-        email: localUser.email,
-        pscId: localUser.pscId,
-        role: localUser.role,
-        roles: [localUser.role],
+        sub: localPscUser.id,
+        email: localPscUser.email,
+        ptype: 'PSC_USER',
+        pscId: localPscUser.pscId,
+        role: localPscUser.role,
+        roles: [localPscUser.role],
         type: 'refresh',
       },
       7 * 86400,
@@ -225,7 +328,7 @@ export class AuthService {
       expiresIn,
       refreshToken,
       authProvider: 'local-staging-fallback',
-      user: this.sanitizeUser(localUser),
+      user: this.sanitizeUser(localPscUser),
     };
   }
 
@@ -245,29 +348,32 @@ export class AuthService {
         );
       }
 
-      // Single-use rotation: mark this refresh token JTI as consumed
       this.consumedRefreshTokenJtis.add(payload.jti);
 
-      const user = await this.resolveUserFromPayload(payload);
+      const principal = await this.resolvePrincipalFromPayload(payload);
       const expiresIn = 3600;
       const accessToken = this.identityClient.signLocalToken(
         {
-          sub: user.id,
-          email: user.email,
-          pscId: user.pscId,
-          role: user.role,
-          roles: [user.role],
+          sub: principal.id,
+          email: principal.email,
+          ptype: principal.principalType,
+          pscId: principal.pscId,
+          estateId: principal.estateId,
+          role: principal.roles[0],
+          roles: principal.roles,
           type: 'access',
         },
         expiresIn,
       );
       const refreshToken = this.identityClient.signLocalToken(
         {
-          sub: user.id,
-          email: user.email,
-          pscId: user.pscId,
-          role: user.role,
-          roles: [user.role],
+          sub: principal.id,
+          email: principal.email,
+          ptype: principal.principalType,
+          pscId: principal.pscId,
+          estateId: principal.estateId,
+          role: principal.roles[0],
+          roles: principal.roles,
           type: 'refresh',
         },
         7 * 86400,
@@ -304,10 +410,30 @@ export class AuthService {
     return this.identityClient.resetPassword(dto);
   }
 
-  async getProfile(userId: string) {
-    const user = await this.findById(userId);
+  async getProfile(currentUser: CurrentUserPayload) {
+    if (currentUser.principalType === 'PLATFORM_ADMIN') {
+      const admin = await this.findPlatformAdminById(currentUser.id);
+      if (!admin) {
+        throw new NotFoundException(
+          `Platform admin ${currentUser.id} not found`,
+        );
+      }
+      return {
+        user: this.sanitizePlatformAdmin(admin),
+        company: null,
+      };
+    }
+
+    if (currentUser.principalType === 'ESTATE_ADMIN') {
+      return {
+        user: currentUser,
+        company: null,
+      };
+    }
+
+    const user = await this.findById(currentUser.id);
     if (!user) {
-      throw new NotFoundException(`PSC user ${userId} not found`);
+      throw new NotFoundException(`PSC user ${currentUser.id} not found`);
     }
 
     let company: Record<string, unknown> | null = null;
@@ -324,10 +450,10 @@ export class AuthService {
   }
 
   /**
-   * Creates the initial PSC_SUPER_ADMIN user during PSC registration
-   * and triggers DDSafe Identity Service onboarding.
+   * Step 1 of T4: Creates the initial PSC_SUPER_ADMIN row inside a database transaction
+   * WITHOUT making any remote HTTP calls inside the transaction.
    */
-  async registerInitialAdmin(
+  async createInitialAdminInTransaction(
     params: {
       pscId: string;
       fullName: string;
@@ -335,35 +461,28 @@ export class AuthService {
       phone: string;
       jobTitle: string;
       password: string;
+      passwordHash?: string;
       termsAccepted: boolean;
       privacyPolicyAccepted: boolean;
     },
     tx?: Prisma.TransactionClient,
-  ): Promise<{
-    user: PublicPscUser;
-    onboarding: OnboardingRequestResult;
-  }> {
+  ): Promise<PublicPscUser> {
     const email = params.email.trim().toLowerCase();
-    const existing = await this.findByEmail(email);
-    if (existing) {
-      throw new ConflictException(
-        `A PSC user with email ${email} already exists`,
-      );
+    if (!tx) {
+      const existing = await this.findByEmail(email);
+      if (existing) {
+        throw new ConflictException(
+          `A PSC user with email ${email} already exists`,
+        );
+      }
     }
 
-    const onboarding = await this.identityClient.createOnboardingRequest(
-      email,
-      `psc-reg-${params.pscId}`,
-    );
-
-    const passwordHash = onboarding.identityId
-      ? undefined
-      : this.identityClient.hashPassword(params.password);
-    const id = `user-${Date.now()}`;
+    const passwordHash =
+      params.passwordHash || this.identityClient.hashPassword(params.password);
+    const id = crypto.randomUUID();
     const record: PscUserRecord = {
       id,
       pscId: params.pscId,
-      identityId: onboarding.identityId,
       fullName: params.fullName,
       email,
       phone: params.phone,
@@ -384,7 +503,7 @@ export class AuthService {
           data: {
             id,
             pscId: record.pscId,
-            identityId: record.identityId ?? null,
+            identityId: null,
             fullName: record.fullName,
             email: record.email,
             phone: record.phone,
@@ -396,11 +515,7 @@ export class AuthService {
             privacyPolicyAccepted: record.privacyPolicyAccepted,
           },
         });
-        const mapped = this.mapFromDb(created);
-        return {
-          user: this.sanitizeUser(mapped),
-          onboarding,
-        };
+        return this.sanitizeUser(this.mapFromDb(created));
       } catch (err) {
         if ((err as { code?: string })?.code === 'P2002') {
           throw new ConflictException(
@@ -415,15 +530,100 @@ export class AuthService {
       this.testMemoryUsers.set(id, record);
     }
 
+    return this.sanitizeUser(record);
+  }
+
+  /**
+   * Step 2 of T4: Triggers DDSafe Identity Service onboarding AFTER the database
+   * transaction commits. If the remote call fails, logs a warning and returns
+   * `{ state: 'failed_retryable' }` so the admin can retry via `/auth/users/:id/resend-onboarding`.
+   */
+  async triggerOnboardingAfterCommit(
+    userId: string,
+    email: string,
+  ): Promise<{
+    user: PublicPscUser;
+    onboarding: OnboardingRequestResult;
+  }> {
+    const idempotencyKey = `psc-user-${userId}`;
+    let onboarding: OnboardingRequestResult;
+
+    try {
+      onboarding = await this.identityClient.createOnboardingRequest(
+        email,
+        idempotencyKey,
+      );
+    } catch (err) {
+      this.logger.warn(
+        `Identity Service onboarding failed after DB commit for user ${userId} (${email}): ${(err as Error).message}`,
+      );
+      const current = await this.findById(userId);
+      if (!current) {
+        throw new NotFoundException(`PSC user ${userId} not found`);
+      }
+      return {
+        user: this.sanitizeUser(current),
+        onboarding: {
+          requestId: idempotencyKey,
+          state: 'failed_retryable',
+        },
+      };
+    }
+
+    if (onboarding.identityId) {
+      if (this.prisma.isDbConnected) {
+        const updated = await this.prisma.pscUser.update({
+          where: { id: userId },
+          data: {
+            identityId: onboarding.identityId,
+            passwordHash: null,
+          },
+        });
+        return {
+          user: this.sanitizeUser(this.mapFromDb(updated)),
+          onboarding,
+        };
+      }
+
+      if (this.useMemoryStore) {
+        const memUser = this.testMemoryUsers.get(userId);
+        if (memUser) {
+          memUser.identityId = onboarding.identityId;
+          memUser.passwordHash = undefined;
+          this.testMemoryUsers.set(userId, memUser);
+          return {
+            user: this.sanitizeUser(memUser),
+            onboarding,
+          };
+        }
+      }
+    }
+
+    const current = await this.findById(userId);
+    if (!current) {
+      throw new NotFoundException(`PSC user ${userId} not found`);
+    }
     return {
-      user: this.sanitizeUser(record),
+      user: this.sanitizeUser(current),
       onboarding,
     };
   }
 
   /**
-   * Invites an additional PSC team member (e.g. SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN)
-   * and triggers DDSafe Identity Service onboarding.
+   * Resends or retries DDSafe Identity Service onboarding for a user in the same PSC tenant
+   * using the deterministic idempotency key `'psc-user-' + userId`.
+   */
+  async resendOnboarding(pscId: string, userId: string) {
+    const user = await this.findById(userId);
+    if (!user || user.pscId !== pscId) {
+      throw new NotFoundException(`PSC user ${userId} not found in this tenant`);
+    }
+    return this.triggerOnboardingAfterCommit(user.id, user.email);
+  }
+
+  /**
+   * Invites an additional PSC team member (e.g. SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN):
+   * persists the user to the database first, then triggers Identity Service onboarding.
    */
   async inviteUser(pscId: string, dto: InvitePscUserDto) {
     const email = dto.email.trim().toLowerCase();
@@ -434,21 +634,14 @@ export class AuthService {
       );
     }
 
-    const onboarding = await this.identityClient.createOnboardingRequest(
-      email,
-      `psc-invite-${pscId}-${Date.now()}`,
-    );
+    const passwordHash = dto.password
+      ? this.identityClient.hashPassword(dto.password)
+      : undefined;
 
-    const passwordHash =
-      !onboarding.identityId && dto.password
-        ? this.identityClient.hashPassword(dto.password)
-        : undefined;
-
-    const id = `user-${Date.now()}`;
+    const id = crypto.randomUUID();
     const record: PscUserRecord = {
       id,
       pscId,
-      identityId: onboarding.identityId,
       fullName: dto.fullName,
       email,
       phone: dto.phone,
@@ -464,11 +657,11 @@ export class AuthService {
 
     if (this.prisma.isDbConnected) {
       try {
-        const created = await this.prisma.pscUser.create({
+        await this.prisma.pscUser.create({
           data: {
             id,
             pscId,
-            identityId: record.identityId ?? null,
+            identityId: null,
             fullName: record.fullName,
             email: record.email,
             phone: record.phone,
@@ -484,11 +677,6 @@ export class AuthService {
             privacyPolicyAccepted: true,
           },
         });
-        const mapped = this.mapFromDb(created);
-        return {
-          user: this.sanitizeUser(mapped),
-          onboarding,
-        };
       } catch (err) {
         if ((err as { code?: string })?.code === 'P2002') {
           throw new ConflictException(
@@ -497,16 +685,11 @@ export class AuthService {
         }
         throw err;
       }
-    }
-
-    if (this.useMemoryStore) {
+    } else if (this.useMemoryStore) {
       this.testMemoryUsers.set(id, record);
     }
 
-    return {
-      user: this.sanitizeUser(record),
-      onboarding,
-    };
+    return this.triggerOnboardingAfterCommit(id, email);
   }
 
   async listUsers(pscId: string): Promise<PublicPscUser[]> {
@@ -527,6 +710,9 @@ export class AuthService {
     return [];
   }
 
+  /**
+   * Resolves a PSC User from a verified JWT payload (used by existing unit tests and PSC flows).
+   */
   async resolveUserFromPayload(
     payload: DecodedJwtPayload,
   ): Promise<PscUserRecord> {
@@ -534,7 +720,7 @@ export class AuthService {
       typeof payload.email === 'string'
         ? payload.email.trim().toLowerCase()
         : undefined;
-    const user = await this.resolveOrLinkUser(payload, emailClaim);
+    const user = await this.resolveOrLinkPscUser(payload, emailClaim);
     if (!user.isActive) {
       throw new ForbiddenException('PSC user account is deactivated');
     }
@@ -542,10 +728,161 @@ export class AuthService {
   }
 
   /**
-   * Resolves a PSC user in a single database query and links `identityId`
-   * (clearing any temporary staging `passwordHash`) on first Identity Service login.
+   * Resolves any supported principal (`PSC_USER`, `PLATFORM_ADMIN`, or `ESTATE_ADMIN`)
+   * from a verified JWT payload and enforces that local `ptype` claims match the backing store.
    */
-  private async resolveOrLinkUser(
+  async resolvePrincipalFromPayload(
+    payload: DecodedJwtPayload,
+    fallbackEmail?: string,
+  ): Promise<CurrentUserPayload> {
+    const email = (
+      (typeof payload.email === 'string' ? payload.email : fallbackEmail) || ''
+    )
+      .trim()
+      .toLowerCase();
+
+    const isEstateToken =
+      payload.ptype === 'ESTATE_ADMIN' ||
+      (!this.identityClient.hasPscAudience(payload.aud) &&
+        this.identityClient.hasEstateAudience(payload.aud));
+
+    // 1. Estate Admin resolution (read-only via IEstateAdminResolver)
+    if (isEstateToken) {
+      if (payload.iss === 'ddsafe-psc-local' && payload.ptype !== 'ESTATE_ADMIN') {
+        throw new UnauthorizedException('Principal type mismatch for estate token');
+      }
+      if (!email || !this.estateAdminResolver) {
+        throw new UnauthorizedException(
+          'Estate Admin identity could not be resolved',
+        );
+      }
+      const estateAdmin = await this.estateAdminResolver.resolveByEmail(email);
+      if (!estateAdmin) {
+        throw new UnauthorizedException(
+          'Authenticated identity is not an authorized Estate Admin',
+        );
+      }
+      return {
+        id: estateAdmin.id,
+        email: estateAdmin.email,
+        principalType: 'ESTATE_ADMIN',
+        estateId: estateAdmin.estateId,
+        roles: [UserRole.ESTATE_ADMIN],
+      };
+    }
+
+    // 2. Platform Admin resolution (`PscPlatformAdmin`)
+    if (payload.ptype !== 'PSC_USER') {
+      const platformAdmin = await this.resolveOrLinkPlatformAdmin(
+        payload,
+        email,
+      );
+      if (platformAdmin) {
+        if (
+          payload.iss === 'ddsafe-psc-local' &&
+          payload.ptype !== 'PLATFORM_ADMIN'
+        ) {
+          throw new UnauthorizedException(
+            'Token principal type claim does not match Platform Admin table',
+          );
+        }
+        if (!platformAdmin.isActive) {
+          throw new ForbiddenException('Platform admin account is deactivated');
+        }
+        return {
+          id: platformAdmin.id,
+          email: platformAdmin.email,
+          principalType: 'PLATFORM_ADMIN',
+          roles: [UserRole.D_DEGREE_INTERNAL_ADMIN],
+        };
+      }
+      if (payload.ptype === 'PLATFORM_ADMIN') {
+        throw new UnauthorizedException(
+          'Authenticated identity is not a valid Platform Admin',
+        );
+      }
+    }
+
+    // 3. PSC User resolution (`PscUser`)
+    if (
+      payload.iss === 'ddsafe-psc-local' &&
+      payload.ptype &&
+      payload.ptype !== 'PSC_USER'
+    ) {
+      throw new UnauthorizedException(
+        'Token principal type claim does not match PSC User table',
+      );
+    }
+
+    const pscUser = await this.resolveOrLinkPscUser(payload, email);
+    if (!pscUser.isActive) {
+      throw new ForbiddenException('PSC user account is deactivated');
+    }
+
+    return {
+      id: pscUser.id,
+      email: pscUser.email,
+      principalType: 'PSC_USER',
+      pscId: pscUser.pscId,
+      roles: [pscUser.role],
+    };
+  }
+
+  private async resolveOrLinkPlatformAdmin(
+    payload: DecodedJwtPayload,
+    email?: string,
+  ): Promise<PlatformAdminRecord | null> {
+    const sub = payload.sub;
+
+    if (this.prisma.isDbConnected) {
+      const orConditions: Prisma.PscPlatformAdminWhereInput[] = [];
+      if (sub) {
+        orConditions.push({ identityId: sub }, { id: sub });
+      }
+      if (email) {
+        orConditions.push({ email });
+      }
+      if (orConditions.length === 0) return null;
+
+      const row = await this.prisma.pscPlatformAdmin.findFirst({
+        where: { OR: orConditions },
+      });
+      if (!row) return null;
+
+      if (sub && payload.iss !== 'ddsafe-psc-local' && !row.identityId) {
+        const updated = await this.prisma.pscPlatformAdmin.update({
+          where: { id: row.id },
+          data: {
+            identityId: sub,
+            passwordHash: null,
+          },
+        });
+        return this.mapPlatformAdminFromDb(updated);
+      }
+
+      return this.mapPlatformAdminFromDb(row);
+    }
+
+    if (this.useMemoryStore) {
+      for (const admin of this.testMemoryPlatformAdmins.values()) {
+        if (
+          (sub && (admin.identityId === sub || admin.id === sub)) ||
+          (email && admin.email.toLowerCase() === email)
+        ) {
+          if (sub && payload.iss !== 'ddsafe-psc-local' && !admin.identityId) {
+            admin.identityId = sub;
+            admin.passwordHash = undefined;
+            this.testMemoryPlatformAdmins.set(admin.id, admin);
+          }
+          return admin;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  private async resolveOrLinkPscUser(
     payload: DecodedJwtPayload,
     fallbackEmail?: string,
   ): Promise<PscUserRecord> {
@@ -566,7 +903,9 @@ export class AuthService {
       }
 
       if (orConditions.length === 0) {
-        throw new UnauthorizedException('Token missing subject and email claims');
+        throw new UnauthorizedException(
+          'Token missing subject and email claims',
+        );
       }
 
       const row = await this.prisma.pscUser.findFirst({
@@ -579,7 +918,6 @@ export class AuthService {
         );
       }
 
-      // Auto-link identityId and retire local staging passwordHash on first Identity Service login
       if (sub && payload.iss !== 'ddsafe-psc-local' && !row.identityId) {
         const updated = await this.prisma.pscUser.update({
           where: { id: row.id },
@@ -659,6 +997,37 @@ export class AuthService {
     return null;
   }
 
+  async findPlatformAdminById(id: string): Promise<PlatformAdminRecord | null> {
+    if (this.prisma.isDbConnected) {
+      const row = await this.prisma.pscPlatformAdmin.findUnique({
+        where: { id },
+      });
+      return row ? this.mapPlatformAdminFromDb(row) : null;
+    }
+    if (this.useMemoryStore) {
+      return this.testMemoryPlatformAdmins.get(id) || null;
+    }
+    return null;
+  }
+
+  async findPlatformAdminByEmail(
+    email: string,
+  ): Promise<PlatformAdminRecord | null> {
+    const normalized = email.trim().toLowerCase();
+    if (this.prisma.isDbConnected) {
+      const row = await this.prisma.pscPlatformAdmin.findUnique({
+        where: { email: normalized },
+      });
+      return row ? this.mapPlatformAdminFromDb(row) : null;
+    }
+    if (this.useMemoryStore) {
+      for (const admin of this.testMemoryPlatformAdmins.values()) {
+        if (admin.email.toLowerCase() === normalized) return admin;
+      }
+    }
+    return null;
+  }
+
   private mapFromDb(row: {
     id: string;
     pscId: string;
@@ -693,8 +1062,41 @@ export class AuthService {
     };
   }
 
+  private mapPlatformAdminFromDb(row: {
+    id: string;
+    identityId: string | null;
+    email: string;
+    fullName: string;
+    passwordHash: string | null;
+    isActive: boolean;
+    createdAt: Date;
+    updatedAt: Date;
+  }): PlatformAdminRecord {
+    return {
+      id: row.id,
+      identityId: row.identityId || undefined,
+      email: row.email,
+      fullName: row.fullName,
+      passwordHash: row.passwordHash || undefined,
+      isActive: row.isActive,
+      createdAt: row.createdAt,
+      updatedAt: row.updatedAt,
+    };
+  }
+
   private sanitizeUser(user: PscUserRecord): PublicPscUser {
     const { passwordHash: _omitted, ...safe } = user;
     return safe;
+  }
+
+  private sanitizePlatformAdmin(
+    admin: PlatformAdminRecord,
+  ): PublicPlatformAdmin {
+    const { passwordHash: _omitted, ...safe } = admin;
+    return {
+      ...safe,
+      role: UserRole.D_DEGREE_INTERNAL_ADMIN,
+      principalType: 'PLATFORM_ADMIN',
+    };
   }
 }

@@ -12,7 +12,6 @@ import {
   REQUIRE_AUTH_KEY,
 } from '../decorators/public.decorator';
 import { CurrentUserPayload } from '../decorators/current-user.decorator';
-import { UserRole } from '../enums/role.enum';
 import { AuthService } from '../../modules/auth/services/auth.service';
 import { IdentityClientService } from '../../modules/auth/services/identity-client.service';
 
@@ -71,48 +70,69 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Empty Bearer token');
     }
 
-    const payload = await this.identityClient.verifyToken(token, 'access');
-    const pscUser = await this.authService.resolveUserFromPayload(payload);
-
-    const currentUser: CurrentUserPayload = {
-      id: pscUser.id,
-      email: pscUser.email,
-      pscId: pscUser.pscId,
-      roles: [pscUser.role],
-    };
+    const payload = await this.identityClient.verifyToken(
+      token,
+      'access',
+      this.identityClient.allowedGuardAudiences,
+    );
+    const currentUser =
+      await this.authService.resolvePrincipalFromPayload(payload);
 
     request.user = currentUser;
 
-    const isPlatformAdmin = currentUser.roles.includes(
-      UserRole.D_DEGREE_INTERNAL_ADMIN,
-    );
+    const routePath = request.path || request.url || '';
 
-    if (!isPlatformAdmin && pscUser.pscId) {
-      // 1. Query parameter tenant isolation (`?pscId=...`)
+    // 1. Platform Admins bypass PSC tenant scoping
+    if (currentUser.principalType === 'PLATFORM_ADMIN') {
+      return true;
+    }
+
+    // 2. Estate Admins are restricted to estate-scoped routes (`/estates/:estateId/...` and `/auth/me`)
+    if (currentUser.principalType === 'ESTATE_ADMIN') {
+      const isAllowedEstateRoute =
+        routePath.includes('/estates/') || routePath.endsWith('/auth/me');
+      if (!isAllowedEstateRoute) {
+        throw new ForbiddenException(
+          'Access denied: Estate Admin tokens may only access estate-scoped endpoints',
+        );
+      }
+      if (
+        request.params?.estateId &&
+        request.params.estateId !== currentUser.estateId
+      ) {
+        throw new ForbiddenException(
+          'Cross-estate access denied: estateId does not match authenticated Estate Admin',
+        );
+      }
+      return true;
+    }
+
+    // 3. PSC Users: enforce strict tenant isolation across query, route params, and body
+    if (currentUser.principalType === 'PSC_USER' && currentUser.pscId) {
       if (request.query) {
-        if (request.query.pscId && request.query.pscId !== pscUser.pscId) {
+        if (request.query.pscId && request.query.pscId !== currentUser.pscId) {
           throw new ForbiddenException(
             'Cross-tenant access denied: query pscId does not match authenticated PSC account',
           );
         }
         if (!request.query.pscId) {
-          request.query.pscId = pscUser.pscId;
+          request.query.pscId = currentUser.pscId;
         }
       }
 
-      // 2. Route parameter tenant isolation (`/psc/:id/...` or `:pscId`)
-      const routePath = request.path || request.url || '';
       if (request.params) {
-        if (request.params.pscId && request.params.pscId !== pscUser.pscId) {
+        if (
+          request.params.pscId &&
+          request.params.pscId !== currentUser.pscId
+        ) {
           throw new ForbiddenException(
             'Cross-tenant access denied: route pscId does not match authenticated PSC account',
           );
         }
         if (
           routePath.includes('/psc/') &&
-          !routePath.includes('/admin/psc/') &&
           request.params.id &&
-          request.params.id !== pscUser.pscId
+          request.params.id !== currentUser.pscId
         ) {
           throw new ForbiddenException(
             'Cross-tenant access denied: PSC resource ID does not match authenticated PSC account',
@@ -120,12 +140,11 @@ export class JwtAuthGuard implements CanActivate {
         }
       }
 
-      // 3. Request body tenant isolation (`body.pscId`)
       if (
         request.body &&
         typeof request.body === 'object' &&
         typeof request.body.pscId === 'string' &&
-        request.body.pscId !== pscUser.pscId
+        request.body.pscId !== currentUser.pscId
       ) {
         throw new ForbiddenException(
           'Cross-tenant access denied: body pscId does not match authenticated PSC account',

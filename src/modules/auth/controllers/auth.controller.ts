@@ -5,12 +5,14 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Param,
   Post,
   UseGuards,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
+  ApiParam,
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
@@ -48,16 +50,16 @@ export class AuthController {
   @Post('login')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Authenticate PSC user via DDSafe Identity Service (`product: "psc"`)',
+    summary: 'Authenticate PSC user or Platform Admin via DDSafe Identity Service (`product: "psc"`)',
     description:
-      'Proxies login to `POST /v1/auth/login` on DDSafe Identity Service with `product: "psc"`, verifies the RS256 token via JWKS (including `aud`, `exp`, `nbf`), links the identity to the local PscUser record, and returns tokens + PSC user profile.',
+      'Proxies login to `POST /v1/auth/login` on DDSafe Identity Service with `product: "psc"`, verifies the RS256 token via JWKS (including `aud`, `exp`, `nbf`), links the identity to the local user record, and returns tokens + user profile.',
   })
   @ApiResponse({ status: 200, description: 'Authenticated successfully' })
   @ApiResponse({ status: 401, description: 'Invalid email or password' })
   @ApiResponse({ status: 429, description: 'Too many login attempts' })
   async login(@Body() dto: LoginDto) {
     const result = await this.authService.login(dto);
-    return new ApiResponseDto(result, 'PSC user authenticated successfully');
+    return new ApiResponseDto(result, 'User authenticated successfully');
   }
 
   @Public()
@@ -133,11 +135,11 @@ export class AuthController {
   @ApiBearerAuth()
   @Get('me')
   @ApiOperation({
-    summary: 'Get currently authenticated PSC user profile and company context',
+    summary: 'Get currently authenticated user profile and company context',
   })
   async getMe(@CurrentUser() user: CurrentUserPayload) {
-    const result = await this.authService.getProfile(user.id);
-    return new ApiResponseDto(result, 'PSC user profile fetched');
+    const result = await this.authService.getProfile(user);
+    return new ApiResponseDto(result, 'User profile fetched');
   }
 
   @RequireAuth()
@@ -160,6 +162,35 @@ export class AuthController {
     }
     const result = await this.authService.inviteUser(user.pscId, dto);
     return new ApiResponseDto(result, 'PSC user invited successfully');
+  }
+
+  @RequireAuth()
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.PSC_SUPER_ADMIN)
+  @ApiBearerAuth()
+  @Post('users/:id/resend-onboarding')
+  @ApiParam({ name: 'id', description: 'PSC User ID to retry onboarding for' })
+  @ApiOperation({
+    summary:
+      'Retry or resend DDSafe Identity Service onboarding for a PSC user using deterministic Idempotency-Key',
+  })
+  async resendOnboarding(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') targetUserId: string,
+  ) {
+    if (!user?.pscId) {
+      throw new BadRequestException(
+        'Authenticated user does not belong to a PSC tenant',
+      );
+    }
+    const result = await this.authService.resendOnboarding(
+      user.pscId,
+      targetUserId,
+    );
+    return new ApiResponseDto(
+      result,
+      'Identity Service onboarding request processed',
+    );
   }
 
   @RequireAuth()

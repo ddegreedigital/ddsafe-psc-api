@@ -176,6 +176,24 @@ async function seed() {
     }
     console.log(`✅ Seeded ${pscUsers.length} PSC Users (admin@secureforce.ng, supreme.guard@secureforce.ng)`);
 
+    // 5. Seed baseline D-Degree Platform Admin (`PscPlatformAdmin`)
+    const platformAdmin = await prisma.pscPlatformAdmin.upsert({
+      where: { email: 'platform.admin@ddsafe.ng' },
+      update: {
+        fullName: 'D-Degree Platform Compliance Admin',
+        passwordHash: defaultPasswordHash,
+        isActive: true,
+      },
+      create: {
+        id: 'user-platform-admin-001',
+        email: 'platform.admin@ddsafe.ng',
+        fullName: 'D-Degree Platform Compliance Admin',
+        passwordHash: defaultPasswordHash,
+        isActive: true,
+      },
+    });
+    console.log(`✅ Seeded Platform Admin: ${platformAdmin.email}`);
+
     console.log('🎉 Seeding completed successfully!');
   } catch (error) {
     console.error('❌ Seeding failed:', error);
