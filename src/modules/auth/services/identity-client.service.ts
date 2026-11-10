@@ -72,8 +72,8 @@ export class IdentityClientService {
   private readonly baseUrl: string;
   private readonly jwksUri: string;
   readonly productAudience: string;
-  readonly estateAudience: string;
-  readonly hubAudience: string;
+  readonly estateAudience = 'estate';
+  readonly hubAudience = 'hub';
   private readonly expectedIssuer?: string;
   private readonly serviceClientId?: string;
   private readonly serviceClientSecret?: string;
@@ -101,14 +101,6 @@ export class IdentityClientService {
     this.productAudience = this.configService.get<string>(
       'IDENTITY_PRODUCT_AUDIENCE',
       'psc',
-    );
-    this.estateAudience = this.configService.get<string>(
-      'IDENTITY_ESTATE_AUDIENCE',
-      'estate',
-    );
-    this.hubAudience = this.configService.get<string>(
-      'IDENTITY_HUB_AUDIENCE',
-      'hub',
     );
 
     this.expectedIssuer = this.configService.get<string>('IDENTITY_ISSUER');

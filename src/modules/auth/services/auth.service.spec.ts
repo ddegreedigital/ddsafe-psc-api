@@ -29,8 +29,6 @@ describe('AuthService & IdentityClientService (Checkpoint 1: T1-T4)', () => {
       IDENTITY_JWKS_URI:
         'https://ddsafe-identity-service.onrender.com/v1/.well-known/jwks.json',
       IDENTITY_PRODUCT_AUDIENCE: 'psc',
-      IDENTITY_ESTATE_AUDIENCE: 'estate',
-      IDENTITY_HUB_AUDIENCE: 'hub',
       SEED_PLATFORM_ADMIN_PASSWORD: 'SecureP@ssw0rd2026',
       JWT_SECRET: ephemeralSecret,
     });
