@@ -45,7 +45,7 @@ export class AdminController {
   })
   async suspendPsc(
     @Param('id') pscId: string,
-    @Body('suspended') suspended: boolean,
+    @Body('suspended') suspended = true,
   ) {
     const targetStatus = suspended
       ? PscVerificationStatus.SUSPENDED

@@ -81,7 +81,7 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       email: 'estate.admin@oderasafe.com',
       ptype: 'ESTATE_ADMIN',
       estateId: 'estate-oderasafe',
-      aud: 'oderasafe',
+      aud: 'estate',
       role: UserRole.ESTATE_ADMIN,
       roles: [UserRole.ESTATE_ADMIN],
       type: 'access',
@@ -92,7 +92,7 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       email: 'admin@other-estate.com',
       ptype: 'ESTATE_ADMIN',
       estateId: 'estate-other-999',
-      aud: 'oderasafe',
+      aud: 'estate',
       role: UserRole.ESTATE_ADMIN,
       roles: [UserRole.ESTATE_ADMIN],
       type: 'access',
@@ -185,7 +185,8 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
           .post('/api/v1/auth/login')
           .send({
             email: 'platform.admin@ddsafe.ng',
-            password: 'SecureP@ssw0rd2026',
+            password:
+              process.env.SEED_PLATFORM_ADMIN_PASSWORD || 'SecureP@ssw0rd2026',
           })
           .expect(200),
       ]);
@@ -221,6 +222,19 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       })
       .expect(403);
 
+    // 4b. DTO validation check: PSC_SUPER_ADMIN cannot invite D_DEGREE_INTERNAL_ADMIN or ESTATE_ADMIN via /auth/users (400 Bad Request)
+    await request(app.getHttpServer())
+      .post('/api/v1/auth/users')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .send({
+        fullName: 'Privilege Escalation Attempt',
+        email: `escalate-${Date.now()}@secureforce.ng`,
+        phone: '+2348011112222',
+        jobTitle: 'Fake Platform Admin',
+        role: UserRole.D_DEGREE_INTERNAL_ADMIN,
+      })
+      .expect(400);
+
     // 5. Cross-tenant spoofing is blocked on query, route params, and body (403 Forbidden)
     await request(app.getHttpServer())
       .get('/api/v1/workforce/guards?pscId=psc-another-tenant')
@@ -231,18 +245,45 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       .get(`/api/v1/psc/${pscId}/eligibility`)
       .set('Authorization', `Bearer ${secureForceToken}`)
       .expect(403);
+
+    // 5b. Estate Admin is blocked from PSC operational endpoints (403 Forbidden)
+    await request(app.getHttpServer())
+      .get('/api/v1/workforce/guards')
+      .set('Authorization', `Bearer ${oderaEstateAdminToken}`)
+      .expect(403);
+
+    // 5c. Platform Admin calling a tenant-scoped endpoint without explicit pscId gets 400 Bad Request
+    await request(app.getHttpServer())
+      .get('/api/v1/workforce/guards')
+      .set('Authorization', `Bearer ${platformAdminToken}`)
+      .expect(400);
   });
 
   // Criteria 2 & 3: Account verification (Platform Admin only) and multi-site product activation
-  it('2 & 3. Blocks PSC self-verification (403), allows D-Degree Platform Admin verification, and activates product', async () => {
-    // T2 Security check: A PSC cannot verify itself (must be rejected with 403 Forbidden)
+  it('2 & 3. Blocks PSC self-verification and suspension (403), allows D-Degree Platform Admin verification, and activates product', async () => {
+    // T2 Security check: A PSC cannot verify or suspend itself (must be rejected with 403 Forbidden)
     await request(app.getHttpServer())
       .patch(`/api/v1/admin/psc/${pscId}/verify-override`)
       .set('Authorization', `Bearer ${newPscToken}`)
       .send({ status: PscVerificationStatus.VERIFIED })
       .expect(403);
 
-    // D-Degree Platform Admin verifies the PSC account and persists to Postgres
+    await request(app.getHttpServer())
+      .patch(`/api/v1/admin/psc/${pscId}/suspend`)
+      .set('Authorization', `Bearer ${newPscToken}`)
+      .send({ suspended: true, reason: 'Unauthorized self-suspend' })
+      .expect(403);
+
+    // D-Degree Platform Admin can suspend and then verify the PSC account, persisting to Postgres
+    const suspendRes = await request(app.getHttpServer())
+      .patch(`/api/v1/admin/psc/${pscId}/suspend`)
+      .set('Authorization', `Bearer ${platformAdminToken}`)
+      .send({ suspended: true, reason: 'Routine compliance hold' })
+      .expect(200);
+    expect(suspendRes.body.data.verificationStatus).toBe(
+      PscVerificationStatus.SUSPENDED,
+    );
+
     const verifyRes = await request(app.getHttpServer())
       .patch(`/api/v1/admin/psc/${pscId}/verify-override`)
       .set('Authorization', `Bearer ${platformAdminToken}`)

@@ -131,7 +131,10 @@ export class GrantsController {
     }
 
     if (user.principalType === 'PSC_USER') {
-      const grant = await this.grantsPort.findGrantByEstate(estateId);
+      const grant = await this.grantsPort.findGrantByEstate(
+        estateId,
+        user.pscId ?? undefined,
+      );
       if (!grant || grant.pscId !== user.pscId) {
         throw new NotFoundException(
           `No access grant found for estate ${estateId}`,

@@ -80,7 +80,7 @@ export class PscCompanyService {
     }
 
     if (this.prisma.isDbConnected) {
-      const [existingCompany, existingAdmin] = await Promise.all([
+      const [existingCompany] = await Promise.all([
         this.prisma.pscCompany.findFirst({
           where: {
             OR: [
@@ -89,19 +89,15 @@ export class PscCompanyService {
             ],
           },
         }),
-        this.authService.findByEmail(dto.adminEmail),
+        this.authService.ensureEmailAvailableAcrossTables(dto.adminEmail),
       ]);
       if (existingCompany) {
         throw new ConflictException(
           'Company with this registration number or business email already exists',
         );
       }
-      if (existingAdmin) {
-        throw new ConflictException(
-          `A PSC user with email ${dto.adminEmail.toLowerCase()} already exists`,
-        );
-      }
     } else {
+      await this.authService.ensureEmailAvailableAcrossTables(dto.adminEmail);
       for (const comp of this.companies.values()) {
         if (
           comp.companyRegistrationNumber === dto.companyRegistrationNumber ||
@@ -136,50 +132,52 @@ export class PscCompanyService {
       createdAt: new Date(),
     };
 
+    // Hash password outside the DB transaction so CPU-bound scrypt never holds a DB transaction open
+    const precomputedPasswordHash = this.authService.hashPassword(
+      dto.adminPassword,
+    );
     let createdAdminId: string;
 
     if (this.prisma.isDbConnected) {
-      // 1. Persist company and initial admin atomically WITHOUT remote HTTP calls inside the transaction
-      const createdAdmin = await this.prisma.$transaction(
-        async (tx) => {
-          await tx.pscCompany.create({
-            data: {
-              id,
-              legalCompanyName: newCompany.legalCompanyName,
-              tradingName: newCompany.tradingName,
-              companyRegistrationNumber: newCompany.companyRegistrationNumber,
-              nscdcLicenceNumber: newCompany.nscdcLicenceNumber,
-              businessEmail: newCompany.businessEmail,
-              businessPhone: newCompany.businessPhone,
-              country: newCompany.country,
-              state: newCompany.state,
-              city: newCompany.city,
-              businessAddress: newCompany.businessAddress,
-              primaryColor: newCompany.companyColor,
-              logoUrl: newCompany.logoUrl,
-              verificationStatus: 'PENDING_VERIFICATION',
-              activeEstateCount: 0,
-              eligibleForMultiSite: false,
-              isActivated: false,
-            },
-          });
+      // 1. Persist company and initial admin atomically WITHOUT remote HTTP calls or scrypt inside the transaction
+      const createdAdmin = await this.prisma.$transaction(async (tx) => {
+        await tx.pscCompany.create({
+          data: {
+            id,
+            legalCompanyName: newCompany.legalCompanyName,
+            tradingName: newCompany.tradingName,
+            companyRegistrationNumber: newCompany.companyRegistrationNumber,
+            nscdcLicenceNumber: newCompany.nscdcLicenceNumber,
+            businessEmail: newCompany.businessEmail,
+            businessPhone: newCompany.businessPhone,
+            country: newCompany.country,
+            state: newCompany.state,
+            city: newCompany.city,
+            businessAddress: newCompany.businessAddress,
+            primaryColor: newCompany.companyColor,
+            logoUrl: newCompany.logoUrl,
+            verificationStatus: 'PENDING_VERIFICATION',
+            activeEstateCount: 0,
+            eligibleForMultiSite: false,
+            isActivated: false,
+          },
+        });
 
-          return this.authService.createInitialAdminInTransaction(
-            {
-              pscId: id,
-              fullName: dto.adminFullName,
-              email: dto.adminEmail,
-              phone: dto.adminPhone,
-              jobTitle: dto.adminJobTitle,
-              password: dto.adminPassword,
-              termsAccepted: dto.termsAccepted,
-              privacyPolicyAccepted: dto.privacyPolicyAccepted,
-            },
-            tx,
-          );
-        },
-        { timeout: 15000 },
-      );
+        return this.authService.createInitialAdminInTransaction(
+          {
+            pscId: id,
+            fullName: dto.adminFullName,
+            email: dto.adminEmail,
+            phone: dto.adminPhone,
+            jobTitle: dto.adminJobTitle,
+            password: dto.adminPassword,
+            passwordHash: precomputedPasswordHash,
+            termsAccepted: dto.termsAccepted,
+            privacyPolicyAccepted: dto.privacyPolicyAccepted,
+          },
+          tx,
+        );
+      });
       createdAdminId = createdAdmin.id;
     } else {
       const createdAdmin =
@@ -190,6 +188,7 @@ export class PscCompanyService {
           phone: dto.adminPhone,
           jobTitle: dto.adminJobTitle,
           password: dto.adminPassword,
+          passwordHash: precomputedPasswordHash,
           termsAccepted: dto.termsAccepted,
           privacyPolicyAccepted: dto.privacyPolicyAccepted,
         });
@@ -294,30 +293,31 @@ export class PscCompanyService {
       const dbCompany = await this.prisma.pscCompany.findUnique({
         where: { id: pscId },
       });
-      if (dbCompany) {
-        return {
-          id: dbCompany.id,
-          legalCompanyName: dbCompany.legalCompanyName,
-          tradingName: dbCompany.tradingName || undefined,
-          companyRegistrationNumber: dbCompany.companyRegistrationNumber || '',
-          nscdcLicenceNumber: dbCompany.nscdcLicenceNumber || '',
-          businessEmail: dbCompany.businessEmail,
-          businessPhone: dbCompany.businessPhone,
-          country: dbCompany.country,
-          state: dbCompany.state,
-          city: dbCompany.city,
-          businessAddress: dbCompany.businessAddress,
-          companyColor: dbCompany.primaryColor || undefined,
-          logoUrl: dbCompany.logoUrl || undefined,
-          verificationStatus:
-            dbCompany.verificationStatus as PscVerificationStatus,
-          activeEstateCount: dbCompany.activeEstateCount,
-          eligibleForMultiSite: dbCompany.eligibleForMultiSite,
-          eligibilityCheckedAt: dbCompany.eligibilityCheckedAt || undefined,
-          isActivated: dbCompany.isActivated,
-          createdAt: dbCompany.createdAt,
-        };
+      if (!dbCompany) {
+        throw new NotFoundException(`PSC with ID ${pscId} not found`);
       }
+      return {
+        id: dbCompany.id,
+        legalCompanyName: dbCompany.legalCompanyName,
+        tradingName: dbCompany.tradingName || undefined,
+        companyRegistrationNumber: dbCompany.companyRegistrationNumber || '',
+        nscdcLicenceNumber: dbCompany.nscdcLicenceNumber || '',
+        businessEmail: dbCompany.businessEmail,
+        businessPhone: dbCompany.businessPhone,
+        country: dbCompany.country,
+        state: dbCompany.state,
+        city: dbCompany.city,
+        businessAddress: dbCompany.businessAddress,
+        companyColor: dbCompany.primaryColor || undefined,
+        logoUrl: dbCompany.logoUrl || undefined,
+        verificationStatus:
+          dbCompany.verificationStatus as PscVerificationStatus,
+        activeEstateCount: dbCompany.activeEstateCount,
+        eligibleForMultiSite: dbCompany.eligibleForMultiSite,
+        eligibilityCheckedAt: dbCompany.eligibilityCheckedAt || undefined,
+        isActivated: dbCompany.isActivated,
+        createdAt: dbCompany.createdAt,
+      };
     }
 
     const company = this.companies.get(pscId);

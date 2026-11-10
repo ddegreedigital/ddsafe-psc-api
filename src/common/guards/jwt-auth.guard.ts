@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   CanActivate,
   ExecutionContext,
   ForbiddenException,
@@ -82,8 +83,25 @@ export class JwtAuthGuard implements CanActivate {
 
     const routePath = request.path || request.url || '';
 
-    // 1. Platform Admins bypass PSC tenant scoping
+    // 1. Platform Admins bypass PSC tenant scoping, but must specify pscId explicitly on tenant routes
     if (currentUser.principalType === 'PLATFORM_ADMIN') {
+      const isPlatformOrEstateOrProfileRoute =
+        routePath.includes('/admin/') ||
+        routePath.includes('/estates/') ||
+        routePath.endsWith('/auth/me');
+      const hasExplicitPscTarget = Boolean(
+        request.query?.pscId ||
+          request.params?.pscId ||
+          (routePath.includes('/psc/') && request.params?.id) ||
+          (request.body &&
+            typeof request.body === 'object' &&
+            typeof request.body.pscId === 'string'),
+      );
+      if (!isPlatformOrEstateOrProfileRoute && !hasExplicitPscTarget) {
+        throw new BadRequestException(
+          'Platform Admin requests to tenant-scoped endpoints must explicitly specify pscId',
+        );
+      }
       return true;
     }
 

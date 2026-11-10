@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import {
   IsEmail,
-  IsEnum,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -10,6 +10,15 @@ import {
   MinLength,
 } from 'class-validator';
 import { UserRole } from '../../../common/enums/role.enum';
+
+export const ALLOWED_PSC_USER_ROLES = [
+  UserRole.PSC_SUPER_ADMIN,
+  UserRole.SUPREME_GUARD,
+  UserRole.PSC_ADMIN,
+  UserRole.PSC_BILLING_ADMIN,
+] as const;
+
+export type AllowedPscUserRole = (typeof ALLOWED_PSC_USER_ROLES)[number];
 
 export class LoginDto {
   @ApiProperty({ example: 'admin@secureforce.ng' })
@@ -35,7 +44,10 @@ export class VerifyEmailDto {
   @IsEmail()
   email: string;
 
-  @ApiProperty({ example: '123456', description: '6-digit verification code sent by DDSafe Identity Service' })
+  @ApiProperty({
+    example: '123456',
+    description: '6-digit verification code sent by DDSafe Identity Service',
+  })
   @IsString()
   @Matches(/^\d{6}$/, { message: 'code must be a 6-digit numeric string' })
   code: string;
@@ -47,7 +59,11 @@ export class SetupPasswordDto {
   @MinLength(20)
   token: string;
 
-  @ApiProperty({ example: 'StrongPassword#2026', minLength: 12, maxLength: 128 })
+  @ApiProperty({
+    example: 'StrongPassword#2026',
+    minLength: 12,
+    maxLength: 128,
+  })
   @IsString()
   @MinLength(12)
   @MaxLength(128)
@@ -66,7 +82,11 @@ export class ResetPasswordDto {
   @MinLength(20)
   token: string;
 
-  @ApiProperty({ example: 'NewStrongPassword#2026', minLength: 12, maxLength: 128 })
+  @ApiProperty({
+    example: 'NewStrongPassword#2026',
+    minLength: 12,
+    maxLength: 128,
+  })
   @IsString()
   @MinLength(12)
   @MaxLength(128)
@@ -94,22 +114,21 @@ export class InvitePscUserDto {
   jobTitle: string;
 
   @ApiProperty({
-    enum: [
-      UserRole.PSC_SUPER_ADMIN,
-      UserRole.SUPREME_GUARD,
-      UserRole.PSC_ADMIN,
-      UserRole.PSC_BILLING_ADMIN,
-    ],
+    enum: ALLOWED_PSC_USER_ROLES,
     example: UserRole.SUPREME_GUARD,
   })
-  @IsEnum(UserRole)
-  role: UserRole;
+  @IsIn(ALLOWED_PSC_USER_ROLES, {
+    message:
+      'role must be one of PSC_SUPER_ADMIN, SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN',
+  })
+  role: AllowedPscUserRole;
 
   @ApiPropertyOptional({
     example: 'TempPass#2026!',
     minLength: 12,
     maxLength: 128,
-    description: 'Optional initial password for local staging fallback before Identity Service credentials are live',
+    description:
+      'Optional initial password for local staging fallback before Identity Service credentials are live',
   })
   @IsOptional()
   @IsString()
@@ -117,4 +136,3 @@ export class InvitePscUserDto {
   @MaxLength(128)
   password?: string;
 }
-

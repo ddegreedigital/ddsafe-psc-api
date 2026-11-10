@@ -15,6 +15,8 @@ import {
   VerifyEmailDto,
 } from '../dto/auth.dto';
 
+export type IdentityProductAudience = 'psc' | 'estate' | 'hub';
+
 export interface IdentityTokenResponse {
   accessToken: string;
   tokenType: 'Bearer';
@@ -69,8 +71,9 @@ export class IdentityClientService {
   private readonly logger = new Logger(IdentityClientService.name);
   private readonly baseUrl: string;
   private readonly jwksUri: string;
-  private readonly productAudience: string;
-  private readonly estateAudiences: string[];
+  readonly productAudience: string;
+  readonly estateAudience: string;
+  readonly hubAudience: string;
   private readonly expectedIssuer?: string;
   private readonly serviceClientId?: string;
   private readonly serviceClientSecret?: string;
@@ -99,14 +102,14 @@ export class IdentityClientService {
       'IDENTITY_PRODUCT_AUDIENCE',
       'psc',
     );
-    const rawEstateAuds = this.configService.get<string>(
-      'IDENTITY_ESTATE_AUDIENCES',
-      'oderasafe,estate',
+    this.estateAudience = this.configService.get<string>(
+      'IDENTITY_ESTATE_AUDIENCE',
+      'estate',
     );
-    this.estateAudiences = rawEstateAuds
-      .split(',')
-      .map((s) => s.trim())
-      .filter((s) => s.length > 0);
+    this.hubAudience = this.configService.get<string>(
+      'IDENTITY_HUB_AUDIENCE',
+      'hub',
+    );
 
     this.expectedIssuer = this.configService.get<string>('IDENTITY_ISSUER');
     this.serviceClientId = this.configService.get<string>(
@@ -161,7 +164,7 @@ export class IdentityClientService {
   }
 
   get allowedGuardAudiences(): string[] {
-    return [this.productAudience, ...this.estateAudiences];
+    return [this.productAudience, this.estateAudience, this.hubAudience];
   }
 
   hasPscAudience(aud: string | string[] | undefined): boolean {
@@ -173,8 +176,16 @@ export class IdentityClientService {
 
   hasEstateAudience(aud: string | string[] | undefined): boolean {
     if (!aud) return false;
-    const values = Array.isArray(aud) ? aud : [aud];
-    return values.some((a) => this.estateAudiences.includes(a));
+    return Array.isArray(aud)
+      ? aud.includes(this.estateAudience)
+      : aud === this.estateAudience;
+  }
+
+  hasHubAudience(aud: string | string[] | undefined): boolean {
+    if (!aud) return false;
+    return Array.isArray(aud)
+      ? aud.includes(this.hubAudience)
+      : aud === this.hubAudience;
   }
 
   /**
@@ -196,7 +207,7 @@ export class IdentityClientService {
         );
       }
       this.logger.log(
-        `IDENTITY_SERVICE_CLIENT_ID not configured — deferring remote onboarding for ${email} (staging fallback active)`,
+        `IDENTITY_SERVICE_CLIENT_ID / SECRET not configured — deferring remote onboarding for ${email} (staging fallback active)`,
       );
       return {
         requestId: key,
@@ -260,16 +271,20 @@ export class IdentityClientService {
 
   /**
    * Authenticate with DDSafe Identity Service:
-   * POST /v1/auth/login with { email, password, product: 'psc' }
+   * POST /v1/auth/login with { email, password, product }
    */
-  async login(email: string, password: string): Promise<IdentityTokenResponse> {
+  async login(
+    email: string,
+    password: string,
+    product: string = this.productAudience,
+  ): Promise<IdentityTokenResponse> {
     const res = await this.forwardRequest('/v1/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: email.toLowerCase(),
         password,
-        product: this.productAudience,
+        product,
       }),
     });
 

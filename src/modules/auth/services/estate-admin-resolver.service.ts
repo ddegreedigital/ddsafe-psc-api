@@ -14,7 +14,8 @@ export interface IEstateAdminResolver {
 }
 
 /**
- * Read-only resolver that looks up Estate Admin principals in the shared Hub `User` table.
+ * Read-only resolver that looks up Estate Admin principals in the shared Hub `User`
+ * and `AuthIdentity` tables (`role IN ('SUPER_ADMIN', 'ADMIN')`).
  * Never writes to Hub-owned tables.
  */
 @Injectable()
@@ -29,13 +30,25 @@ export class PrismaEstateAdminResolverService implements IEstateAdminResolver {
     const normalized = email.trim().toLowerCase();
     const hubUser = await this.prisma.user.findFirst({
       where: {
-        email: { equals: normalized, mode: 'insensitive' },
         role: { in: ['SUPER_ADMIN', 'ADMIN'] },
+        OR: [
+          { email: { equals: normalized, mode: 'insensitive' } },
+          {
+            authIdentity: {
+              email: { equals: normalized, mode: 'insensitive' },
+            },
+          },
+        ],
       },
       select: {
         id: true,
         email: true,
         estateId: true,
+        authIdentity: {
+          select: {
+            email: true,
+          },
+        },
       },
     });
 
@@ -43,11 +56,14 @@ export class PrismaEstateAdminResolverService implements IEstateAdminResolver {
       return null;
     }
 
+    const resolvedEmail = (
+      hubUser.authIdentity?.email || hubUser.email
+    ).toLowerCase();
+
     return {
       id: hubUser.id,
-      email: hubUser.email.toLowerCase(),
+      email: resolvedEmail,
       estateId: hubUser.estateId,
     };
   }
 }
-

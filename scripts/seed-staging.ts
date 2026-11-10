@@ -176,23 +176,31 @@ async function seed() {
     }
     console.log(`✅ Seeded ${pscUsers.length} PSC Users (admin@secureforce.ng, supreme.guard@secureforce.ng)`);
 
-    // 5. Seed baseline D-Degree Platform Admin (`PscPlatformAdmin`)
-    const platformAdmin = await prisma.pscPlatformAdmin.upsert({
-      where: { email: 'platform.admin@ddsafe.ng' },
-      update: {
-        fullName: 'D-Degree Platform Compliance Admin',
-        passwordHash: defaultPasswordHash,
-        isActive: true,
-      },
-      create: {
-        id: 'user-platform-admin-001',
-        email: 'platform.admin@ddsafe.ng',
-        fullName: 'D-Degree Platform Compliance Admin',
-        passwordHash: defaultPasswordHash,
-        isActive: true,
-      },
-    });
-    console.log(`✅ Seeded Platform Admin: ${platformAdmin.email}`);
+    // 5. Seed baseline D-Degree Platform Admin (`PscPlatformAdmin`) only when SEED_PLATFORM_ADMIN_PASSWORD is set
+    const platformAdminPassword = process.env.SEED_PLATFORM_ADMIN_PASSWORD?.trim();
+    if (platformAdminPassword) {
+      const platformAdminPasswordHash = hashPassword(platformAdminPassword);
+      const platformAdmin = await prisma.pscPlatformAdmin.upsert({
+        where: { email: 'platform.admin@ddsafe.ng' },
+        update: {
+          fullName: 'D-Degree Platform Compliance Admin',
+          passwordHash: platformAdminPasswordHash,
+          isActive: true,
+        },
+        create: {
+          id: 'user-platform-admin-001',
+          email: 'platform.admin@ddsafe.ng',
+          fullName: 'D-Degree Platform Compliance Admin',
+          passwordHash: platformAdminPasswordHash,
+          isActive: true,
+        },
+      });
+      console.log(`✅ Seeded Platform Admin: ${platformAdmin.email}`);
+    } else {
+      console.log(
+        'ℹ️  SEED_PLATFORM_ADMIN_PASSWORD not set; skipping PscPlatformAdmin password seeding',
+      );
+    }
 
     console.log('🎉 Seeding completed successfully!');
   } catch (error) {

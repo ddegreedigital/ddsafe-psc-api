@@ -1,5 +1,6 @@
 import {
   BadGatewayException,
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   HttpException,
@@ -13,13 +14,11 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import * as crypto from 'crypto';
-import {
-  CurrentUserPayload,
-  PrincipalType,
-} from '../../../common/decorators/current-user.decorator';
+import { CurrentUserPayload } from '../../../common/decorators/current-user.decorator';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { UserRole } from '../../../common/enums/role.enum';
 import {
+  ALLOWED_PSC_USER_ROLES,
   ForgotPasswordDto,
   InvitePscUserDto,
   LoginDto,
@@ -151,19 +150,43 @@ export class AuthService {
     this.testMemoryPlatformAdmins.set(platformAdmin.id, platformAdmin);
   }
 
+  hashPassword(password: string): string {
+    return this.identityClient.hashPassword(password);
+  }
+
   /**
-   * Authenticates a PSC user or D-Degree Platform Admin via DDSafe Identity Service,
-   * or falls back to local staging credentials strictly when:
+   * Ensures an email does not already exist in either `PscUser` or `PscPlatformAdmin`.
+   */
+  async ensureEmailAvailableAcrossTables(email: string): Promise<void> {
+    const normalized = email.trim().toLowerCase();
+    const [existingPscUser, existingPlatformAdmin] = await Promise.all([
+      this.findByEmail(normalized),
+      this.findPlatformAdminByEmail(normalized),
+    ]);
+    if (existingPscUser || existingPlatformAdmin) {
+      throw new ConflictException(
+        `An account with email ${normalized} already exists`,
+      );
+    }
+  }
+
+  /**
+   * Authenticates a PSC user (`product: "psc"`) or D-Degree Platform Admin (`product: "hub"`)
+   * via DDSafe Identity Service, or falls back to local staging credentials strictly when:
    * 1. `AUTH_LOCAL_FALLBACK_ENABLED=true` and `NODE_ENV !== 'production'`
    * 2. The account has not yet been linked to an Identity Service `identityId`
    * 3. The Identity Service did not reject with 429 Too Many Requests
    */
   async login(dto: LoginDto) {
     const normalizedEmail = dto.email.trim().toLowerCase();
-    const localPscUser = await this.findByEmail(normalizedEmail);
-    const localPlatformAdmin = localPscUser
-      ? null
-      : await this.findPlatformAdminByEmail(normalizedEmail);
+    const [localPscUser, localPlatformAdmin] = await Promise.all([
+      this.findByEmail(normalizedEmail),
+      this.findPlatformAdminByEmail(normalizedEmail),
+    ]);
+
+    const targetProduct = localPlatformAdmin
+      ? this.identityClient.hubAudience
+      : this.identityClient.productAudience;
 
     const hasLinkedIdentity = Boolean(
       localPscUser?.identityId || localPlatformAdmin?.identityId,
@@ -184,10 +207,12 @@ export class AuthService {
         const tokens = await this.identityClient.login(
           normalizedEmail,
           dto.password,
+          targetProduct,
         );
         const payload = await this.identityClient.verifyToken(
           tokens.accessToken,
           'access',
+          [targetProduct],
         );
         const principal = await this.resolvePrincipalFromPayload(
           payload,
@@ -252,6 +277,7 @@ export class AuthService {
         {
           sub: localPlatformAdmin.id,
           email: localPlatformAdmin.email,
+          aud: this.identityClient.hubAudience,
           ptype: 'PLATFORM_ADMIN',
           role: UserRole.D_DEGREE_INTERNAL_ADMIN,
           roles: [UserRole.D_DEGREE_INTERNAL_ADMIN],
@@ -263,6 +289,7 @@ export class AuthService {
         {
           sub: localPlatformAdmin.id,
           email: localPlatformAdmin.email,
+          aud: this.identityClient.hubAudience,
           ptype: 'PLATFORM_ADMIN',
           role: UserRole.D_DEGREE_INTERNAL_ADMIN,
           roles: [UserRole.D_DEGREE_INTERNAL_ADMIN],
@@ -301,6 +328,7 @@ export class AuthService {
       {
         sub: localPscUser.id,
         email: localPscUser.email,
+        aud: this.identityClient.productAudience,
         ptype: 'PSC_USER',
         pscId: localPscUser.pscId,
         role: localPscUser.role,
@@ -313,6 +341,7 @@ export class AuthService {
       {
         sub: localPscUser.id,
         email: localPscUser.email,
+        aud: this.identityClient.productAudience,
         ptype: 'PSC_USER',
         pscId: localPscUser.pscId,
         role: localPscUser.role,
@@ -334,13 +363,14 @@ export class AuthService {
 
   /**
    * Rotates a refresh token via DDSafe Identity Service, or rotates a single-use
-   * local HS256 refresh token when local staging fallback is enabled.
+   * local HS256 refresh token while preserving its original audience (`psc`, `hub`, or `estate`).
    */
   async refresh(dto: RefreshTokenDto) {
     if (this.identityClient.isLocalHs256Token(dto.refreshToken)) {
       const payload = await this.identityClient.verifyToken(
         dto.refreshToken,
         'refresh',
+        this.identityClient.allowedGuardAudiences,
       );
       if (!payload.jti || this.consumedRefreshTokenJtis.has(payload.jti)) {
         throw new UnauthorizedException(
@@ -351,11 +381,19 @@ export class AuthService {
       this.consumedRefreshTokenJtis.add(payload.jti);
 
       const principal = await this.resolvePrincipalFromPayload(payload);
+      const preservedAud =
+        principal.principalType === 'PLATFORM_ADMIN'
+          ? this.identityClient.hubAudience
+          : principal.principalType === 'ESTATE_ADMIN'
+            ? this.identityClient.estateAudience
+            : this.identityClient.productAudience;
+
       const expiresIn = 3600;
       const accessToken = this.identityClient.signLocalToken(
         {
           sub: principal.id,
           email: principal.email,
+          aud: preservedAud,
           ptype: principal.principalType,
           pscId: principal.pscId,
           estateId: principal.estateId,
@@ -369,6 +407,7 @@ export class AuthService {
         {
           sub: principal.id,
           email: principal.email,
+          aud: preservedAud,
           ptype: principal.principalType,
           pscId: principal.pscId,
           estateId: principal.estateId,
@@ -451,7 +490,7 @@ export class AuthService {
 
   /**
    * Step 1 of T4: Creates the initial PSC_SUPER_ADMIN row inside a database transaction
-   * WITHOUT making any remote HTTP calls inside the transaction.
+   * WITHOUT making any remote HTTP calls or running scrypt inside the transaction.
    */
   async createInitialAdminInTransaction(
     params: {
@@ -469,12 +508,7 @@ export class AuthService {
   ): Promise<PublicPscUser> {
     const email = params.email.trim().toLowerCase();
     if (!tx) {
-      const existing = await this.findByEmail(email);
-      if (existing) {
-        throw new ConflictException(
-          `A PSC user with email ${email} already exists`,
-        );
-      }
+      await this.ensureEmailAvailableAcrossTables(email);
     }
 
     const passwordHash =
@@ -535,8 +569,8 @@ export class AuthService {
 
   /**
    * Step 2 of T4: Triggers DDSafe Identity Service onboarding AFTER the database
-   * transaction commits. If the remote call fails, logs a warning and returns
-   * `{ state: 'failed_retryable' }` so the admin can retry via `/auth/users/:id/resend-onboarding`.
+   * transaction commits. Only transient failures (timeouts, 5xx, 429) return
+   * `{ state: 'failed_retryable' }`; permanent 4xx errors are rethrown.
    */
   async triggerOnboardingAfterCommit(
     userId: string,
@@ -554,6 +588,17 @@ export class AuthService {
         idempotencyKey,
       );
     } catch (err) {
+      const isRetryable =
+        err instanceof BadGatewayException ||
+        (err instanceof HttpException &&
+          (err.getStatus() >= 500 ||
+            err.getStatus() === 429 ||
+            err.getStatus() === 408));
+
+      if (!isRetryable) {
+        throw err;
+      }
+
       this.logger.warn(
         `Identity Service onboarding failed after DB commit for user ${userId} (${email}): ${(err as Error).message}`,
       );
@@ -623,16 +668,19 @@ export class AuthService {
 
   /**
    * Invites an additional PSC team member (e.g. SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN):
-   * persists the user to the database first, then triggers Identity Service onboarding.
+   * validates role & cross-table email uniqueness, persists to DB, then triggers onboarding.
    */
   async inviteUser(pscId: string, dto: InvitePscUserDto) {
-    const email = dto.email.trim().toLowerCase();
-    const existing = await this.findByEmail(email);
-    if (existing) {
-      throw new ConflictException(
-        `A PSC user with email ${email} already exists`,
+    if (
+      !(ALLOWED_PSC_USER_ROLES as readonly string[]).includes(dto.role)
+    ) {
+      throw new BadRequestException(
+        'role must be one of PSC_SUPER_ADMIN, SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN',
       );
     }
+
+    const email = dto.email.trim().toLowerCase();
+    await this.ensureEmailAvailableAcrossTables(email);
 
     const passwordHash = dto.password
       ? this.identityClient.hashPassword(dto.password)
@@ -667,11 +715,7 @@ export class AuthService {
             phone: record.phone,
             passwordHash: record.passwordHash ?? null,
             jobTitle: record.jobTitle,
-            role: dto.role as
-              | 'PSC_SUPER_ADMIN'
-              | 'SUPREME_GUARD'
-              | 'PSC_ADMIN'
-              | 'PSC_BILLING_ADMIN',
+            role: dto.role,
             isActive: true,
             termsAccepted: true,
             privacyPolicyAccepted: true,
@@ -680,7 +724,7 @@ export class AuthService {
       } catch (err) {
         if ((err as { code?: string })?.code === 'P2002') {
           throw new ConflictException(
-            `A PSC user with email ${email} already exists`,
+            `An account with email ${email} already exists`,
           );
         }
         throw err;
@@ -711,7 +755,7 @@ export class AuthService {
   }
 
   /**
-   * Resolves a PSC User from a verified JWT payload (used by existing unit tests and PSC flows).
+   * Resolves a PSC User from a verified JWT payload.
    */
   async resolveUserFromPayload(
     payload: DecodedJwtPayload,
@@ -729,7 +773,8 @@ export class AuthService {
 
   /**
    * Resolves any supported principal (`PSC_USER`, `PLATFORM_ADMIN`, or `ESTATE_ADMIN`)
-   * from a verified JWT payload and enforces that local `ptype` claims match the backing store.
+   * in a single targeted query by routing on the Identity Service product audience
+   * (`"estate"`, `"hub"`, `"psc"`) and local `ptype` claim.
    */
   async resolvePrincipalFromPayload(
     payload: DecodedJwtPayload,
@@ -743,13 +788,17 @@ export class AuthService {
 
     const isEstateToken =
       payload.ptype === 'ESTATE_ADMIN' ||
-      (!this.identityClient.hasPscAudience(payload.aud) &&
-        this.identityClient.hasEstateAudience(payload.aud));
+      this.identityClient.hasEstateAudience(payload.aud);
 
-    // 1. Estate Admin resolution (read-only via IEstateAdminResolver)
+    // 1. Estate Admin (`aud: "estate"` or `ptype: 'ESTATE_ADMIN'`) — 1 targeted query
     if (isEstateToken) {
-      if (payload.iss === 'ddsafe-psc-local' && payload.ptype !== 'ESTATE_ADMIN') {
-        throw new UnauthorizedException('Principal type mismatch for estate token');
+      if (
+        payload.iss === 'ddsafe-psc-local' &&
+        payload.ptype !== 'ESTATE_ADMIN'
+      ) {
+        throw new UnauthorizedException(
+          'Principal type mismatch for estate token',
+        );
       }
       if (!email || !this.estateAdminResolver) {
         throw new UnauthorizedException(
@@ -771,39 +820,41 @@ export class AuthService {
       };
     }
 
-    // 2. Platform Admin resolution (`PscPlatformAdmin`)
-    if (payload.ptype !== 'PSC_USER') {
+    const isHubToken =
+      payload.ptype === 'PLATFORM_ADMIN' ||
+      this.identityClient.hasHubAudience(payload.aud);
+
+    // 2. Platform Admin (`aud: "hub"` or `ptype: 'PLATFORM_ADMIN'`) — 1 targeted query
+    if (isHubToken) {
+      if (
+        payload.iss === 'ddsafe-psc-local' &&
+        payload.ptype !== 'PLATFORM_ADMIN'
+      ) {
+        throw new UnauthorizedException(
+          'Token principal type claim does not match Platform Admin table',
+        );
+      }
       const platformAdmin = await this.resolveOrLinkPlatformAdmin(
         payload,
         email,
       );
-      if (platformAdmin) {
-        if (
-          payload.iss === 'ddsafe-psc-local' &&
-          payload.ptype !== 'PLATFORM_ADMIN'
-        ) {
-          throw new UnauthorizedException(
-            'Token principal type claim does not match Platform Admin table',
-          );
-        }
-        if (!platformAdmin.isActive) {
-          throw new ForbiddenException('Platform admin account is deactivated');
-        }
-        return {
-          id: platformAdmin.id,
-          email: platformAdmin.email,
-          principalType: 'PLATFORM_ADMIN',
-          roles: [UserRole.D_DEGREE_INTERNAL_ADMIN],
-        };
-      }
-      if (payload.ptype === 'PLATFORM_ADMIN') {
+      if (!platformAdmin) {
         throw new UnauthorizedException(
           'Authenticated identity is not a valid Platform Admin',
         );
       }
+      if (!platformAdmin.isActive) {
+        throw new ForbiddenException('Platform admin account is deactivated');
+      }
+      return {
+        id: platformAdmin.id,
+        email: platformAdmin.email,
+        principalType: 'PLATFORM_ADMIN',
+        roles: [UserRole.D_DEGREE_INTERNAL_ADMIN],
+      };
     }
 
-    // 3. PSC User resolution (`PscUser`)
+    // 3. PSC User (`aud: "psc"` or `ptype: 'PSC_USER'`) — 1 targeted query
     if (
       payload.iss === 'ddsafe-psc-local' &&
       payload.ptype &&

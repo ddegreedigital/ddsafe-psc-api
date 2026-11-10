@@ -60,11 +60,14 @@ export class PrismaGrantsService implements IGrantsPort {
     return null;
   }
 
-  async findGrantByEstate(estateId: string): Promise<EstateGrant | null> {
+  async findGrantByEstate(estateId: string, pscId?: string): Promise<EstateGrant | null> {
     if (this.prisma.isDbConnected) {
       try {
         const grant = await this.prisma.pscEstateGrant.findFirst({
-          where: { estateId },
+          where: {
+            estateId,
+            ...(pscId ? { pscId } : {}),
+          },
           orderBy: { createdAt: 'desc' },
         });
         if (grant) return this.mapToDomain(grant);
@@ -74,7 +77,7 @@ export class PrismaGrantsService implements IGrantsPort {
     }
 
     const estateGrants = Array.from(this.localGrants.values())
-      .filter((g) => g.estateId === estateId)
+      .filter((g) => g.estateId === estateId && (!pscId || g.pscId === pscId))
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     return estateGrants[0] || null;
   }

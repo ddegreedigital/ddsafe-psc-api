@@ -29,7 +29,9 @@ describe('AuthService & IdentityClientService (Checkpoint 1: T1-T4)', () => {
       IDENTITY_JWKS_URI:
         'https://ddsafe-identity-service.onrender.com/v1/.well-known/jwks.json',
       IDENTITY_PRODUCT_AUDIENCE: 'psc',
-      IDENTITY_ESTATE_AUDIENCES: 'oderasafe,estate',
+      IDENTITY_ESTATE_AUDIENCE: 'estate',
+      IDENTITY_HUB_AUDIENCE: 'hub',
+      SEED_PLATFORM_ADMIN_PASSWORD: 'SecureP@ssw0rd2026',
       JWT_SECRET: ephemeralSecret,
     });
     identityClient = new IdentityClientService(configService);
@@ -167,6 +169,7 @@ describe('AuthService & IdentityClientService (Checkpoint 1: T1-T4)', () => {
     const payload = await identityClient.verifyToken(
       adminLogin.accessToken,
       'access',
+      identityClient.allowedGuardAudiences,
     );
     const principal = await authService.resolvePrincipalFromPayload(payload);
     expect(principal.principalType).toBe('PLATFORM_ADMIN');
@@ -177,18 +180,20 @@ describe('AuthService & IdentityClientService (Checkpoint 1: T1-T4)', () => {
       sub: 'user-psc-admin-001',
       email: 'admin@secureforce.ng',
       ptype: 'PLATFORM_ADMIN',
+      aud: 'hub',
       type: 'access',
     });
     const spoofedPayload = await identityClient.verifyToken(
       spoofedToken,
       'access',
+      identityClient.allowedGuardAudiences,
     );
     await expect(
       authService.resolvePrincipalFromPayload(spoofedPayload),
     ).rejects.toThrow(UnauthorizedException);
   });
 
-  it('T3: resolves Estate Admin principal from RS256 token with estate audience (`oderasafe`)', async () => {
+  it('T3: resolves Estate Admin principal from RS256 token with estate audience (`estate`)', async () => {
     const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
       modulusLength: 2048,
     });
@@ -213,7 +218,7 @@ describe('AuthService & IdentityClientService (Checkpoint 1: T1-T4)', () => {
     const estateToken = createRs256Token(privateKey, {
       sub: 'ident-estate-001',
       email: 'estate.admin@oderasafe.com',
-      aud: 'oderasafe',
+      aud: 'estate',
       iat: now,
       exp: now + 600,
     });
