@@ -90,13 +90,11 @@ export class AuthService {
   ) {
     this.isTestEnv =
       this.configService.get<string>('NODE_ENV', 'development') === 'test';
-    if (this.isTestEnv) {
-      this.seedTestMemoryUsers();
-    }
+    this.seedTestMemoryUsers();
   }
 
   private get useMemoryStore(): boolean {
-    return this.isTestEnv && !this.prisma.isDbConnected;
+    return !this.prisma.isDbConnected;
   }
 
   private seedTestMemoryUsers(): void {
@@ -245,11 +243,15 @@ export class AuthService {
           throw identityErr;
         }
 
+        const isServerOrNetworkError =
+          identityErr instanceof BadGatewayException ||
+          (identityErr instanceof HttpException &&
+            identityErr.getStatus() >= 500);
+
         const canAttemptFallback =
           this.identityClient.isLocalFallbackAllowed &&
           (identityErr instanceof UnauthorizedException ||
-            (identityErr instanceof BadGatewayException &&
-              !this.identityClient.hasServiceCredentials));
+            isServerOrNetworkError);
 
         if (!canAttemptFallback) {
           throw identityErr;
