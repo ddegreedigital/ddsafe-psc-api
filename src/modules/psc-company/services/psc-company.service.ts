@@ -3,12 +3,19 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { AuthService } from '../../auth/services/auth.service';
 import { RegisterPscDto, ActivateProductDto } from '../dto/register-psc.dto';
+import { VerifyPscCacDto } from '../dto/qoreid.dto';
+import {
+  QoreIdCacVerificationRecord,
+  QoreIdWebhookEvent,
+} from '../interfaces/qoreid.interface';
+import { QoreIdService } from './qoreid.service';
 import { PscVerificationStatus } from '../../../common/enums/status.enum';
 
 export interface PscCompany {
@@ -26,6 +33,9 @@ export interface PscCompany {
   companyColor?: string;
   logoUrl?: string;
   verificationStatus: PscVerificationStatus;
+  verificationProvider?: string;
+  verificationProviderRef?: string;
+  cacVerification?: QoreIdCacVerificationRecord;
   activeEstateCount: number;
   eligibleForMultiSite: boolean;
   eligibilityCheckedAt?: Date;
@@ -39,12 +49,15 @@ export interface PscCompany {
 export class PscCompanyService {
   private companies: Map<string, PscCompany> = new Map();
   private readonly minQualifyingEstates: number;
+  private readonly qoreIdService: QoreIdService;
 
   constructor(
     private readonly configService: ConfigService,
     private readonly prisma: PrismaService,
     private readonly authService: AuthService,
+    @Optional() qoreIdService?: QoreIdService,
   ) {
+    this.qoreIdService = qoreIdService || new QoreIdService(this.configService);
     this.minQualifyingEstates = Number(
       this.configService.get<number>('MIN_QUALIFYING_ESTATES', 3),
     );
@@ -63,6 +76,8 @@ export class PscCompanyService {
       businessAddress: 'Plot 14, Commercial Avenue, Ikeja',
       companyColor: '#1A365D',
       verificationStatus: PscVerificationStatus.VERIFIED,
+      verificationProvider: 'QoreId',
+      verificationProviderRef: 'QORE-CAC-SEED-001',
       activeEstateCount: 3,
       eligibleForMultiSite: true,
       eligibilityCheckedAt: new Date(),
@@ -111,6 +126,12 @@ export class PscCompanyService {
     }
 
     const id = `psc-${crypto.randomUUID()}`;
+    const cacRecord = this.qoreIdService.initiateCacVerification({
+      pscId: id,
+      regNumber: dto.companyRegistrationNumber,
+      legalCompanyName: dto.legalCompanyName,
+    });
+
     const newCompany: PscCompany = {
       id,
       legalCompanyName: dto.legalCompanyName,
@@ -126,6 +147,9 @@ export class PscCompanyService {
       companyColor: dto.companyColor || '#0F172A',
       logoUrl: dto.logoUrl,
       verificationStatus: PscVerificationStatus.PENDING_VERIFICATION,
+      verificationProvider: 'QoreId',
+      verificationProviderRef: cacRecord.reference,
+      cacVerification: cacRecord,
       activeEstateCount: 0,
       eligibleForMultiSite: false,
       isActivated: false,
@@ -157,6 +181,8 @@ export class PscCompanyService {
             primaryColor: newCompany.companyColor,
             logoUrl: newCompany.logoUrl,
             verificationStatus: 'PENDING_VERIFICATION',
+            verificationProvider: 'QoreId',
+            verificationProviderRef: cacRecord.reference,
             activeEstateCount: 0,
             eligibleForMultiSite: false,
             isActivated: false,
@@ -210,6 +236,188 @@ export class PscCompanyService {
     >;
 
     return newCompany;
+  }
+
+  /**
+   * Verifies a PSC's CAC registration number via QoreID and updates the company's verification status.
+   */
+  async verifyCacWithQoreId(
+    pscId: string,
+    dto?: VerifyPscCacDto,
+  ): Promise<{
+    company: PscCompany;
+    cacVerification: QoreIdCacVerificationRecord;
+  }> {
+    const company = await this.findById(pscId);
+
+    if (company.verificationStatus === PscVerificationStatus.SUSPENDED) {
+      throw new BadRequestException(
+        'Cannot run CAC verification on a suspended PSC account',
+      );
+    }
+
+    const regNumberToVerify =
+      dto?.regNumber?.trim() || company.companyRegistrationNumber;
+    const cacRecord = await this.qoreIdService.verifyCac({
+      pscId: company.id,
+      regNumber: regNumberToVerify,
+      legalCompanyName: company.legalCompanyName,
+      tier: dto?.tier,
+      existingReference: company.verificationProviderRef,
+    });
+
+    const nextStatus =
+      cacRecord.status === 'VERIFIED'
+        ? PscVerificationStatus.VERIFIED
+        : PscVerificationStatus.REJECTED;
+
+    company.companyRegistrationNumber = regNumberToVerify;
+    company.verificationStatus = nextStatus;
+    company.verificationProvider = 'QoreId';
+    company.verificationProviderRef = cacRecord.reference;
+    company.cacVerification = cacRecord;
+    company.eligibilityCheckedAt = new Date();
+    company.eligibleForMultiSite =
+      company.verificationStatus === PscVerificationStatus.VERIFIED &&
+      company.activeEstateCount >= this.minQualifyingEstates;
+
+    this.companies.set(pscId, company);
+
+    if (this.prisma.isDbConnected) {
+      await this.prisma.pscCompany.update({
+        where: { id: pscId },
+        data: {
+          companyRegistrationNumber: regNumberToVerify,
+          verificationStatus: nextStatus as
+            | 'PENDING_VERIFICATION'
+            | 'VERIFIED'
+            | 'REJECTED'
+            | 'SUSPENDED',
+          verificationProvider: 'QoreId',
+          verificationProviderRef: cacRecord.reference,
+          eligibleForMultiSite: company.eligibleForMultiSite,
+          eligibilityCheckedAt: company.eligibilityCheckedAt,
+        },
+      });
+    }
+
+    return {
+      company,
+      cacVerification: cacRecord,
+    };
+  }
+
+  /**
+   * Retrieves the PSC's current CAC verification status and QoreID verification record.
+   */
+  async getVerificationStatus(pscId: string): Promise<{
+    pscId: string;
+    legalCompanyName: string;
+    companyRegistrationNumber: string;
+    verificationStatus: PscVerificationStatus;
+    verificationProvider: string;
+    verificationProviderRef?: string;
+    cacVerification?: QoreIdCacVerificationRecord;
+  }> {
+    const company = await this.findById(pscId);
+    const cacVerification =
+      this.qoreIdService.getVerificationByPscId(pscId) ||
+      (company.verificationProviderRef
+        ? this.qoreIdService.getVerificationByReference(
+            company.verificationProviderRef,
+          )
+        : undefined);
+
+    return {
+      pscId: company.id,
+      legalCompanyName: company.legalCompanyName,
+      companyRegistrationNumber: company.companyRegistrationNumber,
+      verificationStatus: company.verificationStatus,
+      verificationProvider: company.verificationProvider || 'QoreId',
+      verificationProviderRef:
+        cacVerification?.reference || company.verificationProviderRef,
+      cacVerification,
+    };
+  }
+
+  /**
+   * Handles incoming QoreID webhook callbacks for asynchronous CAC verification updates.
+   */
+  async handleQoreIdWebhook(
+    signature: string,
+    payload: QoreIdWebhookEvent,
+    rawBody?: Buffer | string,
+  ): Promise<{
+    received: boolean;
+    pscId?: string;
+    reference?: string;
+    verificationStatus?: PscVerificationStatus;
+  }> {
+    const isValid = this.qoreIdService.verifyWebhookSignature(
+      signature,
+      rawBody || payload,
+    );
+    if (!isValid) {
+      throw new BadRequestException('Invalid QoreID webhook signature');
+    }
+
+    const record = this.qoreIdService.processWebhookEvent(payload);
+    if (!record) {
+      return { received: true };
+    }
+
+    try {
+      const company = await this.findById(record.pscId);
+      if (company.verificationStatus !== PscVerificationStatus.SUSPENDED) {
+        const nextStatus =
+          record.status === 'VERIFIED'
+            ? PscVerificationStatus.VERIFIED
+            : PscVerificationStatus.REJECTED;
+
+        company.verificationStatus = nextStatus;
+        company.verificationProvider = 'QoreId';
+        company.verificationProviderRef = record.reference;
+        company.cacVerification = record;
+        company.eligibilityCheckedAt = new Date();
+        company.eligibleForMultiSite =
+          company.verificationStatus === PscVerificationStatus.VERIFIED &&
+          company.activeEstateCount >= this.minQualifyingEstates;
+
+        this.companies.set(company.id, company);
+
+        if (this.prisma.isDbConnected) {
+          await this.prisma.pscCompany.update({
+            where: { id: company.id },
+            data: {
+              verificationStatus: nextStatus as
+                | 'PENDING_VERIFICATION'
+                | 'VERIFIED'
+                | 'REJECTED'
+                | 'SUSPENDED',
+              verificationProvider: 'QoreId',
+              verificationProviderRef: record.reference,
+              eligibleForMultiSite: company.eligibleForMultiSite,
+              eligibilityCheckedAt: company.eligibilityCheckedAt,
+            },
+          });
+        }
+
+        return {
+          received: true,
+          pscId: company.id,
+          reference: record.reference,
+          verificationStatus: nextStatus,
+        };
+      }
+    } catch {
+      // Ignore if company is not in local store / DB
+    }
+
+    return {
+      received: true,
+      pscId: record.pscId,
+      reference: record.reference,
+    };
   }
 
   async setVerificationStatus(
@@ -296,6 +504,7 @@ export class PscCompanyService {
       if (!dbCompany) {
         throw new NotFoundException(`PSC with ID ${pscId} not found`);
       }
+      const cacVerification = this.qoreIdService.getVerificationByPscId(pscId);
       return {
         id: dbCompany.id,
         legalCompanyName: dbCompany.legalCompanyName,
@@ -312,6 +521,9 @@ export class PscCompanyService {
         logoUrl: dbCompany.logoUrl || undefined,
         verificationStatus:
           dbCompany.verificationStatus as PscVerificationStatus,
+        verificationProvider: dbCompany.verificationProvider || 'QoreId',
+        verificationProviderRef: dbCompany.verificationProviderRef || undefined,
+        cacVerification,
         activeEstateCount: dbCompany.activeEstateCount,
         eligibleForMultiSite: dbCompany.eligibleForMultiSite,
         eligibilityCheckedAt: dbCompany.eligibilityCheckedAt || undefined,
@@ -323,6 +535,10 @@ export class PscCompanyService {
     const company = this.companies.get(pscId);
     if (!company) {
       throw new NotFoundException(`PSC with ID ${pscId} not found`);
+    }
+    const cacVerification = this.qoreIdService.getVerificationByPscId(pscId);
+    if (cacVerification) {
+      company.cacVerification = cacVerification;
     }
     return company;
   }

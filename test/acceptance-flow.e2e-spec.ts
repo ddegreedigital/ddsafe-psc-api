@@ -135,6 +135,9 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
     expect(res.body.data.verificationStatus).toBe(
       PscVerificationStatus.PENDING_VERIFICATION,
     );
+    expect(res.body.data.verificationProvider).toBe('QoreId');
+    expect(res.body.data.verificationProviderRef).toMatch(/^QORE-CAC-/);
+    expect(res.body.data.cacVerification?.provider).toBe('QoreId');
     expect(res.body.data.adminUser?.email).toBe(newPscAdminEmail);
     pscId = res.body.data.id;
   });
@@ -273,6 +276,43 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       .set('Authorization', `Bearer ${newPscToken}`)
       .send({ suspended: true, reason: 'Unauthorized self-suspend' })
       .expect(403);
+
+    // Automated QoreID CAC verification check (Step 2)
+    const qoreVerifyRes = await request(app.getHttpServer())
+      .post(`/api/v1/psc/${pscId}/verify-cac`)
+      .set('Authorization', `Bearer ${newPscToken}`)
+      .send({ tier: 'premium' })
+      .expect(200);
+    expect(qoreVerifyRes.body.data.cacVerification.provider).toBe('QoreId');
+    expect(qoreVerifyRes.body.data.cacVerification.status).toBe('VERIFIED');
+    expect(qoreVerifyRes.body.data.company.verificationStatus).toBe(
+      PscVerificationStatus.VERIFIED,
+    );
+
+    const verStatusRes = await request(app.getHttpServer())
+      .get(`/api/v1/psc/${pscId}/verification`)
+      .set('Authorization', `Bearer ${newPscToken}`)
+      .expect(200);
+    expect(verStatusRes.body.data.verificationProvider).toBe('QoreId');
+    expect(verStatusRes.body.data.cacVerification.cacCheck).toBe('verified');
+
+    // QoreID webhook reconciliation check
+    await request(app.getHttpServer())
+      .post('/api/v1/psc/qoreid/webhook')
+      .set('x-qoreid-signature', 'test-qoreid-signature')
+      .send({
+        id: 778899,
+        reference: verStatusRes.body.data.verificationProviderRef,
+        summary: { cac_check: 'verified' },
+        status: { state: 'complete', status: 'verified' },
+        cac: {
+          rcNumber: '1234567',
+          companyName: 'Alpha Shield Security Ltd',
+          status: 'ACTIVE',
+        },
+        metadata: { pscId },
+      })
+      .expect(200);
 
     // D-Degree Platform Admin can suspend and then verify the PSC account, persisting to Postgres
     const suspendRes = await request(app.getHttpServer())
