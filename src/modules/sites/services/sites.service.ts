@@ -17,6 +17,7 @@ import {
   PatrolCheckpointDto,
 } from '../dto/create-site.dto';
 import { EstateSyncService } from '../../psc-integration/services/estate-sync.service';
+import { ContractsService } from '../../contracts/services/contracts.service';
 
 @Injectable()
 export class SitesService {
@@ -25,6 +26,7 @@ export class SitesService {
   constructor(
     @Optional() private readonly prisma?: PrismaService,
     @Optional() private readonly estateSyncService?: EstateSyncService,
+    @Optional() private readonly contractsService?: ContractsService,
   ) {
     // Seed sample site profile for OderaSafe Estate in memory
     const defaultPscId = 'psc-secureforce-001';
@@ -107,6 +109,59 @@ export class SitesService {
   async createSite(pscId: string, dto: CreateSiteDto): Promise<SiteProfile> {
     if (!dto.securityPosts || dto.securityPosts.length === 0) {
       throw new BadRequestException('At least one security post must be configured for the site');
+    }
+
+    if (this.contractsService) {
+      const contract = await this.contractsService.findById(pscId, dto.contractId);
+      if (contract.estateId !== dto.estateId) {
+        throw new BadRequestException(
+          `Contract ${dto.contractId} belongs to estate ${contract.estateId}, not ${dto.estateId}`,
+        );
+      }
+    }
+
+    let dbCaps: { patrol?: boolean; incidents?: boolean; sos?: boolean } | undefined;
+    if (this.prisma?.isDbConnected) {
+      try {
+        const estate = await this.prisma.estate.findUnique({
+          where: { id: dto.estateId },
+          select: { settings: true },
+        });
+        const settingsObj = estate?.settings as Record<string, unknown> | null;
+        if (
+          settingsObj &&
+          typeof settingsObj.subscriptionCapabilities === 'object' &&
+          settingsObj.subscriptionCapabilities !== null
+        ) {
+          dbCaps = settingsObj.subscriptionCapabilities as {
+            patrol?: boolean;
+            incidents?: boolean;
+            sos?: boolean;
+          };
+        }
+      } catch {
+        // Ignore if estate settings unavailable
+      }
+    }
+
+    const capabilities = dto.estateSubscriptionCapabilities || dbCaps;
+    if (capabilities) {
+      if (
+        capabilities.patrol === false &&
+        dto.patrolRequirements?.mandatoryCheckpoints?.length > 0
+      ) {
+        throw new BadRequestException(
+          'Estate DDSafe subscription does not support Patrol checkpoints',
+        );
+      }
+      if (
+        (capabilities.incidents === false || capabilities.sos === false) &&
+        dto.incidentEscalation?.notifyEstateAdminImmediately
+      ) {
+        throw new BadRequestException(
+          'Estate DDSafe subscription does not support Incident Center / SOS escalation',
+        );
+      }
     }
 
     const id = `site-${Date.now()}`;
