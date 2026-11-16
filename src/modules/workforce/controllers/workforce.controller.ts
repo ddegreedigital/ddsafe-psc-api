@@ -8,6 +8,8 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Roles } from '../../../common/decorators/roles.decorator';
+import { UserRole } from '../../../common/enums/role.enum';
 import { WorkforceService } from '../services/workforce.service';
 import { CreateGuardDto } from '../dto/create-guard.dto';
 import { GuardSelfOnboardDto } from '../dto/guard-self-onboard.dto';
@@ -24,6 +26,11 @@ export class WorkforceController {
   constructor(private readonly workforceService: WorkforceService) {}
 
   @Post()
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Create Guard Profile (PSC Super-Admin)',
     description:
@@ -39,6 +46,13 @@ export class WorkforceController {
   }
 
   @Post('self-onboard')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Guard Self-Onboarding',
     description:
@@ -54,6 +68,12 @@ export class WorkforceController {
   }
 
   @Get()
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'List Guards in Workforce Pool',
     description:
@@ -72,6 +92,12 @@ export class WorkforceController {
   }
 
   @Get('ineligible')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Get Ineligible Guards Compliance Report',
     description:
@@ -87,6 +113,12 @@ export class WorkforceController {
   }
 
   @Get(':id')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Get Guard Profile Details',
     description:
@@ -101,6 +133,12 @@ export class WorkforceController {
   }
 
   @Post(':id/equipment')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Issue Equipment to Guard',
     description: 'Records issuance of security equipment (walkie-talkie, baton, uniform, etc.) to a guard.',
@@ -115,6 +153,12 @@ export class WorkforceController {
   }
 
   @Patch(':id/equipment/:equipmentId')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Record Equipment Return',
     description: 'Marks equipment as returned, damaged, or lost with condition notes.',
@@ -130,6 +174,12 @@ export class WorkforceController {
   }
 
   @Post(':id/trainings')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Add Training & Certification Record',
     description: 'Records completed security trainings and certifications for a guard.',
@@ -144,11 +194,12 @@ export class WorkforceController {
   }
 
   @Post(':id/scorecards')
-  @ApiOperation({
-    summary: 'Record Guard Performance Scorecard',
-    description:
-      'Adds a periodic performance evaluation (attendance compliance, incident handling, rating 1-5).',
-  })
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   async addScorecard(
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Param('id') guardId: string,

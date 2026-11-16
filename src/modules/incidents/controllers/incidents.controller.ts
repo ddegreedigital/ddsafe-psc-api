@@ -18,7 +18,9 @@ import {
 } from '../../../common/decorators/current-user.decorator';
 import { RequireAuth } from '../../../common/decorators/public.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
+import { RequireScope } from '../../../common/decorators/scope.decorator';
 import { UserRole } from '../../../common/enums/role.enum';
+import { GrantScope } from '../../../common/enums/scope.enum';
 import { RolesGuard } from '../../../common/guards/roles.guard';
 import { IncidentsService } from '../services/incidents.service';
 import {
@@ -57,7 +59,9 @@ export class IncidentsController {
     UserRole.SUPREME_GUARD,
     UserRole.SUPER_GUARD,
     UserRole.GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
+  @RequireScope(GrantScope.INCIDENTS)
   @ApiOperation({
     summary: 'Report Security Incident (Step 12)',
     description:
@@ -84,7 +88,9 @@ export class IncidentsController {
     UserRole.SUPREME_GUARD,
     UserRole.SUPER_GUARD,
     UserRole.GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
+  @RequireScope(GrantScope.SOS_LOCATION)
   @ApiOperation({
     deprecated: true,
     summary: 'Trigger Emergency Guard SOS Distress (Deprecated — Use Estate API)',

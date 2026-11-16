@@ -9,6 +9,8 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Roles } from '../../../common/decorators/roles.decorator';
+import { UserRole } from '../../../common/enums/role.enum';
 import { ServiceCatalogService } from '../services/service-catalog.service';
 import {
   CreateServiceCategoryDto,
@@ -23,6 +25,12 @@ export class ServiceCatalogController {
   constructor(private readonly serviceCatalogService: ServiceCatalogService) {}
 
   @Post()
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Create Service Category with Price (Step 5, line 163)',
     description:
@@ -38,6 +46,13 @@ export class ServiceCatalogController {
   }
 
   @Get()
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'List Service Categories & Pricing',
     description: 'Retrieves all service categories configured by the PSC with their billing units and rates.',
@@ -52,6 +67,13 @@ export class ServiceCatalogController {
   }
 
   @Get(':id')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({ summary: 'Get Service Category Details' })
   async getById(
     @Query('pscId') pscId: string = 'psc-secureforce-001',
@@ -62,6 +84,12 @@ export class ServiceCatalogController {
   }
 
   @Patch(':id')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Update Service Category / Price',
     description: 'Updates service details, pricing, billing unit, or active status.',
@@ -76,6 +104,12 @@ export class ServiceCatalogController {
   }
 
   @Delete(':id')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({ summary: 'Deactivate Service Category' })
   async delete(
     @Query('pscId') pscId: string = 'psc-secureforce-001',

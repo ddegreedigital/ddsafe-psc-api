@@ -1,4 +1,5 @@
 import {
+  All,
   Controller,
   ForbiddenException,
   Get,
@@ -7,6 +8,7 @@ import {
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
+  ApiExcludeController,
   ApiOperation,
   ApiQuery,
   ApiTags,
@@ -65,6 +67,35 @@ export class AccessAuditController {
       {
         count: visibleLogs.length,
       },
+    );
+  }
+}
+
+@ApiExcludeController()
+@RequireAuth()
+@Controller()
+export class ProhibitedResourcesController {
+  @All([
+    'wallet',
+    'wallet/*path',
+    'levies',
+    'levies/*path',
+    'community',
+    'community/*path',
+    'kyc',
+    'kyc/*path',
+    'estates/:estateId/wallet',
+    'estates/:estateId/wallet/*path',
+    'estates/:estateId/levies',
+    'estates/:estateId/levies/*path',
+    'estates/:estateId/community',
+    'estates/:estateId/community/*path',
+    'estates/:estateId/kyc',
+    'estates/:estateId/kyc/*path',
+  ])
+  handleProhibitedAccess(): never {
+    throw new ForbiddenException(
+      'Access forbidden: PSC access is strictly prohibited from resident financial, community, and full KYC records.',
     );
   }
 }

@@ -1,5 +1,7 @@
 import { Body, Controller, Get, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Roles } from '../../../common/decorators/roles.decorator';
+import { UserRole } from '../../../common/enums/role.enum';
 import { StandbyPoolService } from '../services/standby-pool.service';
 import {
   QueryStandbyPoolDto,
@@ -9,6 +11,12 @@ import { ApiResponseDto } from '../../../common/dto/api-response.dto';
 
 @ApiTags('Standby Pool')
 @ApiBearerAuth()
+@Roles(
+  UserRole.PSC_SUPER_ADMIN,
+  UserRole.PSC_ADMIN,
+  UserRole.SUPREME_GUARD,
+  UserRole.D_DEGREE_INTERNAL_ADMIN,
+)
 @Controller('standby-pool')
 export class StandbyPoolController {
   constructor(private readonly standbyPoolService: StandbyPoolService) {}

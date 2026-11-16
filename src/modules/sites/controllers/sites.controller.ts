@@ -14,6 +14,8 @@ import {
   CurrentUserPayload,
 } from '../../../common/decorators/current-user.decorator';
 import { RequireAuth } from '../../../common/decorators/public.decorator';
+import { Roles } from '../../../common/decorators/roles.decorator';
+import { UserRole } from '../../../common/enums/role.enum';
 import { RolesGuard } from '../../../common/guards/roles.guard';
 import { SitesService } from '../services/sites.service';
 import {
@@ -28,6 +30,12 @@ import { SiteStatus } from '../interfaces/site.interface';
 @ApiBearerAuth()
 @RequireAuth()
 @UseGuards(RolesGuard)
+@Roles(
+  UserRole.PSC_SUPER_ADMIN,
+  UserRole.PSC_ADMIN,
+  UserRole.SUPREME_GUARD,
+  UserRole.D_DEGREE_INTERNAL_ADMIN,
+)
 @Controller('sites')
 export class SitesController {
   constructor(private readonly sitesService: SitesService) {}

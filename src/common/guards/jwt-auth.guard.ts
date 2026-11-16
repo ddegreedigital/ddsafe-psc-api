@@ -105,10 +105,13 @@ export class JwtAuthGuard implements CanActivate {
       return true;
     }
 
-    // 2. Estate Admins are restricted to estate-scoped routes (`/estates/:estateId/...` and `/auth/me`)
+    // 2. Estate Admins are restricted to estate-scoped routes (`/estates/:estateId/...`, `/reports`, `/contracts`, and `/auth/me`)
     if (currentUser.principalType === 'ESTATE_ADMIN') {
       const isAllowedEstateRoute =
-        routePath.includes('/estates/') || routePath.endsWith('/auth/me');
+        routePath.includes('/estates/') ||
+        routePath.includes('/reports') ||
+        routePath.includes('/contracts') ||
+        routePath.endsWith('/auth/me');
       if (!isAllowedEstateRoute) {
         throw new ForbiddenException(
           'Access denied: Estate Admin tokens may only access estate-scoped endpoints',
@@ -121,6 +124,30 @@ export class JwtAuthGuard implements CanActivate {
         throw new ForbiddenException(
           'Cross-estate access denied: estateId does not match authenticated Estate Admin',
         );
+      }
+      if (routePath.includes('/reports') && currentUser.estateId) {
+        if (
+          request.query?.estateId &&
+          request.query.estateId !== currentUser.estateId
+        ) {
+          throw new ForbiddenException(
+            'Cross-estate access denied: estateId does not match authenticated Estate Admin',
+          );
+        }
+        if (
+          request.query?.clientEstateId &&
+          request.query.clientEstateId !== currentUser.estateId
+        ) {
+          throw new ForbiddenException(
+            'Cross-estate access denied: clientEstateId does not match authenticated Estate Admin',
+          );
+        }
+        if (request.query) {
+          request.query.clientEstateId = currentUser.estateId;
+          if (!request.params?.id) {
+            request.query.estateId = currentUser.estateId;
+          }
+        }
       }
       return true;
     }
