@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   RawBodyRequest,
   Req,
@@ -19,7 +20,11 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { PscCompanyService } from '../services/psc-company.service';
-import { RegisterPscDto, ActivateProductDto } from '../dto/register-psc.dto';
+import {
+  RegisterPscDto,
+  ActivateProductDto,
+  UpdatePscProfileDto,
+} from '../dto/register-psc.dto';
 import {
   QoreIdCacVerificationResponseDto,
   VerifyPscCacDto,
@@ -27,6 +32,8 @@ import {
 import type { QoreIdWebhookEvent } from '../interfaces/qoreid.interface';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
 import { Public } from '../../../common/decorators/public.decorator';
+import { Roles } from '../../../common/decorators/roles.decorator';
+import { UserRole } from '../../../common/enums/role.enum';
 
 @ApiTags('PSC Company & Activation')
 @ApiBearerAuth()
@@ -54,6 +61,11 @@ export class PscCompanyController {
   }
 
   @Post(':id/verify-cac')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Verify PSC CAC Registration via QoreID (Step 2)',
     description:
@@ -79,6 +91,12 @@ export class PscCompanyController {
   }
 
   @Get(':id/verification')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Get PSC QoreID CAC Verification Status (Step 2)',
     description:
@@ -114,6 +132,11 @@ export class PscCompanyController {
   }
 
   @Get(':id/eligibility')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Check Multi-Site Eligibility (Step 2)',
     description:
@@ -125,6 +148,7 @@ export class PscCompanyController {
   }
 
   @Post(':id/activate')
+  @Roles(UserRole.PSC_SUPER_ADMIN, UserRole.D_DEGREE_INTERNAL_ADMIN)
   @ApiOperation({
     summary: 'Activate Multi-Site Product (Step 3)',
     description:
@@ -142,6 +166,13 @@ export class PscCompanyController {
   }
 
   @Get(':id')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Get PSC Company Profile',
     description:
@@ -150,5 +181,46 @@ export class PscCompanyController {
   async getProfile(@Param('id') pscId: string) {
     const company = await this.pscCompanyService.findById(pscId);
     return new ApiResponseDto(company, 'PSC company profile fetched');
+  }
+
+  @Patch(':id')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Update PSC Company Profile & Licences (Step 4)',
+    description:
+      'Updates company profile, branding, NSCDC licence details, expiry dates, and compliance documents.',
+  })
+  async updateProfile(
+    @Param('id') pscId: string,
+    @Body() dto: UpdatePscProfileDto,
+  ) {
+    const company = await this.pscCompanyService.updateProfile(pscId, dto);
+    return new ApiResponseDto(company, 'PSC company profile updated successfully');
+  }
+
+  @Post(':id/verify-nscdc')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Verify PSC NSCDC Licence Certification (Step 1 & 2)',
+    description:
+      'Validates NSCDC licence number and expiry compliance for the PSC company.',
+  })
+  async verifyNscdc(@Param('id') pscId: string) {
+    const result = await this.pscCompanyService.verifyNscdcLicence(pscId);
+    return new ApiResponseDto(
+      result,
+      result.nscdcVerificationStatus === 'VERIFIED'
+        ? 'NSCDC licence verified successfully'
+        : `NSCDC verification failed: ${result.reason || 'Unverified'}`,
+    );
   }
 }

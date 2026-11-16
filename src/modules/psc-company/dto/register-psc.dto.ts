@@ -1,13 +1,34 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
 import {
+  IsArray,
   IsBoolean,
+  IsDateString,
   IsEmail,
   IsNotEmpty,
   IsOptional,
   IsString,
   MaxLength,
   MinLength,
+  ValidateNested,
 } from 'class-validator';
+
+export class ComplianceDocumentDto {
+  @ApiProperty({ example: 'NSCDC Operating Licence 2026' })
+  @IsString()
+  @IsNotEmpty()
+  name: string;
+
+  @ApiProperty({ example: 'https://cdn.ddsafe.ng/docs/nscdc-2026.pdf' })
+  @IsString()
+  @IsNotEmpty()
+  url: string;
+
+  @ApiPropertyOptional({ example: '2028-12-31T23:59:59.000Z' })
+  @IsOptional()
+  @IsDateString()
+  expiryDate?: string;
+}
 
 export class RegisterPscDto {
   // Company Details
@@ -30,6 +51,18 @@ export class RegisterPscDto {
   @IsString()
   @IsNotEmpty()
   nscdcLicenceNumber: string;
+
+  @ApiPropertyOptional({ example: '2028-12-31T23:59:59.000Z', description: 'NSCDC license expiry date' })
+  @IsOptional()
+  @IsDateString()
+  nscdcLicenceExpiryDate?: string;
+
+  @ApiPropertyOptional({ type: [ComplianceDocumentDto], description: 'Company registration & licence compliance documents' })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ComplianceDocumentDto)
+  complianceDocuments?: ComplianceDocumentDto[];
 
   @ApiProperty({ example: 'contact@secureforce.ng' })
   @IsEmail()
@@ -96,6 +129,11 @@ export class RegisterPscDto {
   @MaxLength(128)
   adminPassword: string;
 
+  @ApiPropertyOptional({ example: 'SecureP@ssw0rd2026', description: 'Must match adminPassword if provided' })
+  @IsOptional()
+  @IsString()
+  adminPasswordConfirmation?: string;
+
   // Acceptance (Step 1 lines 47-48)
   @ApiProperty({ example: true })
   @IsBoolean()
@@ -104,6 +142,59 @@ export class RegisterPscDto {
   @ApiProperty({ example: true })
   @IsBoolean()
   privacyPolicyAccepted: boolean;
+}
+
+export class UpdatePscProfileDto {
+  @ApiPropertyOptional({ example: 'SecureForce Security Services Ltd' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  legalCompanyName?: string;
+
+  @ApiPropertyOptional({ example: 'SecureForce PSC' })
+  @IsOptional()
+  @IsString()
+  tradingName?: string;
+
+  @ApiPropertyOptional({ example: '+2348012345678' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  businessPhone?: string;
+
+  @ApiPropertyOptional({ example: 'Plot 14, Commercial Avenue, Ikeja' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  businessAddress?: string;
+
+  @ApiPropertyOptional({ example: '#1A365D' })
+  @IsOptional()
+  @IsString()
+  companyColor?: string;
+
+  @ApiPropertyOptional({ example: 'https://cdn.ddsafe.ng/logos/secureforce.png' })
+  @IsOptional()
+  @IsString()
+  logoUrl?: string;
+
+  @ApiPropertyOptional({ example: 'NSCDC/SEC/2024/9981' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  nscdcLicenceNumber?: string;
+
+  @ApiPropertyOptional({ example: '2029-12-31T23:59:59.000Z' })
+  @IsOptional()
+  @IsDateString()
+  nscdcLicenceExpiryDate?: string;
+
+  @ApiPropertyOptional({ type: [ComplianceDocumentDto] })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => ComplianceDocumentDto)
+  complianceDocuments?: ComplianceDocumentDto[];
 }
 
 export class ActivateProductDto {

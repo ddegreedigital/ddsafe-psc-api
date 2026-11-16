@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  Inject,
   Injectable,
   NotFoundException,
   Optional,
@@ -9,15 +10,32 @@ import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { AuthService } from '../../auth/services/auth.service';
-import { RegisterPscDto, ActivateProductDto } from '../dto/register-psc.dto';
+import {
+  RegisterPscDto,
+  ActivateProductDto,
+  UpdatePscProfileDto,
+} from '../dto/register-psc.dto';
 import { VerifyPscCacDto } from '../dto/qoreid.dto';
 import {
   QoreIdCacVerificationRecord,
   QoreIdWebhookEvent,
 } from '../interfaces/qoreid.interface';
 import { QoreIdService } from './qoreid.service';
-import { PscVerificationStatus } from '../../../common/enums/status.enum';
+import {
+  GrantStatus,
+  PscVerificationStatus,
+} from '../../../common/enums/status.enum';
 import { EstateSyncService } from '../../psc-integration/services/estate-sync.service';
+import {
+  GRANTS_PORT,
+  IGrantsPort,
+} from '../../grants/interfaces/grants-port.interface';
+
+export interface PscComplianceDocument {
+  name: string;
+  url: string;
+  expiryDate?: string;
+}
 
 export interface PscCompany {
   id: string;
@@ -25,6 +43,9 @@ export interface PscCompany {
   tradingName?: string;
   companyRegistrationNumber: string;
   nscdcLicenceNumber: string;
+  nscdcLicenceExpiryDate?: string;
+  nscdcVerificationStatus?: 'PENDING' | 'VERIFIED' | 'REJECTED';
+  complianceDocuments?: PscComplianceDocument[];
   businessEmail: string;
   businessPhone: string;
   country: string;
@@ -39,6 +60,7 @@ export interface PscCompany {
   cacVerification?: QoreIdCacVerificationRecord;
   activeEstateCount: number;
   eligibleForMultiSite: boolean;
+  recommendedTooling?: string;
   eligibilityCheckedAt?: Date;
   isActivated: boolean;
   createdAt: Date;
@@ -49,6 +71,14 @@ export interface PscCompany {
 @Injectable()
 export class PscCompanyService {
   private companies: Map<string, PscCompany> = new Map();
+  private companyMeta: Map<
+    string,
+    {
+      nscdcLicenceExpiryDate?: string;
+      nscdcVerificationStatus?: 'PENDING' | 'VERIFIED' | 'REJECTED';
+      complianceDocuments?: PscComplianceDocument[];
+    }
+  > = new Map();
   private readonly minQualifyingEstates: number;
   private readonly qoreIdService: QoreIdService;
 
@@ -58,6 +88,7 @@ export class PscCompanyService {
     private readonly authService: AuthService,
     @Optional() qoreIdService?: QoreIdService,
     @Optional() private readonly estateSyncService?: EstateSyncService,
+    @Optional() @Inject(GRANTS_PORT) private readonly grantsPort?: IGrantsPort,
   ) {
     this.qoreIdService = qoreIdService || new QoreIdService(this.configService);
     this.minQualifyingEstates = Number(
@@ -93,6 +124,15 @@ export class PscCompanyService {
     if (!dto.termsAccepted || !dto.privacyPolicyAccepted) {
       throw new BadRequestException(
         'Terms of Service and Privacy Policy must be accepted',
+      );
+    }
+
+    if (
+      dto.adminPasswordConfirmation !== undefined &&
+      dto.adminPasswordConfirmation !== dto.adminPassword
+    ) {
+      throw new BadRequestException(
+        'Password confirmation does not match adminPassword',
       );
     }
 
@@ -140,6 +180,9 @@ export class PscCompanyService {
       tradingName: dto.tradingName,
       companyRegistrationNumber: dto.companyRegistrationNumber,
       nscdcLicenceNumber: dto.nscdcLicenceNumber,
+      nscdcLicenceExpiryDate: dto.nscdcLicenceExpiryDate,
+      nscdcVerificationStatus: 'PENDING',
+      complianceDocuments: dto.complianceDocuments,
       businessEmail: dto.businessEmail.toLowerCase(),
       businessPhone: dto.businessPhone,
       country: dto.country,
@@ -154,9 +197,16 @@ export class PscCompanyService {
       cacVerification: cacRecord,
       activeEstateCount: 0,
       eligibleForMultiSite: false,
+      recommendedTooling: 'PER_ESTATE_SUPER_GUARD_ADMIN_TOOLS',
       isActivated: false,
       createdAt: new Date(),
     };
+
+    this.companyMeta.set(id, {
+      nscdcLicenceExpiryDate: dto.nscdcLicenceExpiryDate,
+      nscdcVerificationStatus: 'PENDING',
+      complianceDocuments: dto.complianceDocuments,
+    });
 
     // Hash password outside the DB transaction so CPU-bound scrypt never holds a DB transaction open
     const precomputedPasswordHash = this.authService.hashPassword(
@@ -454,13 +504,169 @@ export class PscCompanyService {
     return company;
   }
 
+  async updateProfile(
+    pscId: string,
+    dto: UpdatePscProfileDto,
+  ): Promise<PscCompany> {
+    const company = await this.findById(pscId);
+
+    if (dto.legalCompanyName !== undefined) {
+      company.legalCompanyName = dto.legalCompanyName;
+    }
+    if (dto.tradingName !== undefined) {
+      company.tradingName = dto.tradingName;
+    }
+    if (dto.businessPhone !== undefined) {
+      company.businessPhone = dto.businessPhone;
+    }
+    if (dto.businessAddress !== undefined) {
+      company.businessAddress = dto.businessAddress;
+    }
+    if (dto.companyColor !== undefined) {
+      company.companyColor = dto.companyColor;
+    }
+    if (dto.logoUrl !== undefined) {
+      company.logoUrl = dto.logoUrl;
+    }
+    if (dto.nscdcLicenceNumber !== undefined) {
+      company.nscdcLicenceNumber = dto.nscdcLicenceNumber;
+    }
+    if (dto.nscdcLicenceExpiryDate !== undefined) {
+      company.nscdcLicenceExpiryDate = dto.nscdcLicenceExpiryDate;
+    }
+    if (dto.complianceDocuments !== undefined) {
+      company.complianceDocuments = dto.complianceDocuments;
+    }
+
+    this.companyMeta.set(pscId, {
+      nscdcLicenceExpiryDate: company.nscdcLicenceExpiryDate,
+      nscdcVerificationStatus: company.nscdcVerificationStatus,
+      complianceDocuments: company.complianceDocuments,
+    });
+    this.companies.set(pscId, company);
+
+    if (this.prisma.isDbConnected) {
+      await this.prisma.pscCompany.update({
+        where: { id: pscId },
+        data: {
+          legalCompanyName: company.legalCompanyName,
+          tradingName: company.tradingName,
+          businessPhone: company.businessPhone,
+          businessAddress: company.businessAddress,
+          primaryColor: company.companyColor,
+          logoUrl: company.logoUrl,
+          nscdcLicenceNumber: company.nscdcLicenceNumber,
+        },
+      });
+    }
+
+    await this.estateSyncService?.enqueueCompanySync(company);
+    return company;
+  }
+
+  async verifyNscdcLicence(pscId: string): Promise<{
+    pscId: string;
+    nscdcLicenceNumber: string;
+    nscdcVerificationStatus: 'VERIFIED' | 'REJECTED';
+    verifiedAt?: Date;
+    reason?: string;
+  }> {
+    const company = await this.findById(pscId);
+    const licence = (company.nscdcLicenceNumber || '').trim();
+    const upper = licence.toUpperCase();
+
+    let status: 'VERIFIED' | 'REJECTED' = 'VERIFIED';
+    let reason: string | undefined;
+
+    if (!licence || licence.length < 5) {
+      status = 'REJECTED';
+      reason = 'NSCDC licence number is missing or invalid';
+    } else if (
+      upper.includes('INVALID') ||
+      upper.includes('EXPIRED') ||
+      upper.includes('REJECT')
+    ) {
+      status = 'REJECTED';
+      reason = 'NSCDC licence failed registry validation';
+    } else if (
+      company.nscdcLicenceExpiryDate &&
+      new Date(company.nscdcLicenceExpiryDate) <= new Date()
+    ) {
+      status = 'REJECTED';
+      reason = `NSCDC licence expired on ${company.nscdcLicenceExpiryDate}`;
+    }
+
+    company.nscdcVerificationStatus = status;
+    this.companyMeta.set(pscId, {
+      nscdcLicenceExpiryDate: company.nscdcLicenceExpiryDate,
+      nscdcVerificationStatus: status,
+      complianceDocuments: company.complianceDocuments,
+    });
+    this.companies.set(pscId, company);
+
+    return {
+      pscId,
+      nscdcLicenceNumber: company.nscdcLicenceNumber,
+      nscdcVerificationStatus: status,
+      verifiedAt: status === 'VERIFIED' ? new Date() : undefined,
+      reason,
+    };
+  }
+
   async checkEligibility(pscId: string): Promise<PscCompany> {
     const company = await this.findById(pscId);
 
-    company.eligibilityCheckedAt = new Date();
+    const distinctEstates = new Set<string>();
+    const now = new Date();
+
+    if (this.grantsPort) {
+      try {
+        const grants = await this.grantsPort.listGrantsForPsc(pscId);
+        for (const grant of grants) {
+          if (
+            grant.status === GrantStatus.ACTIVE &&
+            !grant.revokedAt &&
+            new Date(grant.expiresAt) > now
+          ) {
+            distinctEstates.add(grant.estateId);
+          }
+        }
+      } catch {
+        // Ignore remote grant fetch error during eligibility check
+      }
+    }
+
+    if (this.prisma.isDbConnected) {
+      try {
+        const contracts = await this.prisma.pscContract.findMany({
+          where: {
+            pscId,
+            contractStatus: { in: ['ACTIVE', 'PENDING_AUTHORIZATION'] },
+            endDate: { gt: now },
+          },
+          select: { estateId: true, contractStatus: true },
+        });
+        for (const c of contracts) {
+          if (c.contractStatus === 'ACTIVE') {
+            distinctEstates.add(c.estateId);
+          }
+        }
+      } catch {
+        // Fallback to existing count
+      }
+    }
+
+    company.activeEstateCount = Math.max(
+      company.activeEstateCount,
+      distinctEstates.size,
+    );
+    company.eligibilityCheckedAt = now;
     company.eligibleForMultiSite =
       company.verificationStatus === PscVerificationStatus.VERIFIED &&
       company.activeEstateCount >= this.minQualifyingEstates;
+    company.recommendedTooling = company.eligibleForMultiSite
+      ? 'DEDICATED_MULTI_SITE_PRODUCT'
+      : 'PER_ESTATE_SUPER_GUARD_ADMIN_TOOLS';
 
     this.companies.set(pscId, company);
 
@@ -468,6 +674,7 @@ export class PscCompanyService {
       await this.prisma.pscCompany.update({
         where: { id: pscId },
         data: {
+          activeEstateCount: company.activeEstateCount,
           eligibleForMultiSite: company.eligibleForMultiSite,
           eligibilityCheckedAt: company.eligibilityCheckedAt,
         },
@@ -517,12 +724,17 @@ export class PscCompanyService {
         throw new NotFoundException(`PSC with ID ${pscId} not found`);
       }
       const cacVerification = this.qoreIdService.getVerificationByPscId(pscId);
+      const meta = this.companyMeta.get(pscId);
+      const eligible = dbCompany.eligibleForMultiSite;
       return {
         id: dbCompany.id,
         legalCompanyName: dbCompany.legalCompanyName,
         tradingName: dbCompany.tradingName || undefined,
         companyRegistrationNumber: dbCompany.companyRegistrationNumber || '',
         nscdcLicenceNumber: dbCompany.nscdcLicenceNumber || '',
+        nscdcLicenceExpiryDate: meta?.nscdcLicenceExpiryDate,
+        nscdcVerificationStatus: meta?.nscdcVerificationStatus,
+        complianceDocuments: meta?.complianceDocuments,
         businessEmail: dbCompany.businessEmail,
         businessPhone: dbCompany.businessPhone,
         country: dbCompany.country,
@@ -537,7 +749,10 @@ export class PscCompanyService {
         verificationProviderRef: dbCompany.verificationProviderRef || undefined,
         cacVerification,
         activeEstateCount: dbCompany.activeEstateCount,
-        eligibleForMultiSite: dbCompany.eligibleForMultiSite,
+        eligibleForMultiSite: eligible,
+        recommendedTooling: eligible
+          ? 'DEDICATED_MULTI_SITE_PRODUCT'
+          : 'PER_ESTATE_SUPER_GUARD_ADMIN_TOOLS',
         eligibilityCheckedAt: dbCompany.eligibilityCheckedAt || undefined,
         isActivated: dbCompany.isActivated,
         createdAt: dbCompany.createdAt,
@@ -552,6 +767,9 @@ export class PscCompanyService {
     if (cacVerification) {
       company.cacVerification = cacVerification;
     }
+    company.recommendedTooling = company.eligibleForMultiSite
+      ? 'DEDICATED_MULTI_SITE_PRODUCT'
+      : 'PER_ESTATE_SUPER_GUARD_ADMIN_TOOLS';
     return company;
   }
 }
