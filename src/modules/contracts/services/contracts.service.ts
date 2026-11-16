@@ -13,8 +13,11 @@ import {
   RenewContractDto,
   TerminateContractDto,
 } from '../dto/create-contract.dto';
-import { ContractStatus, GrantStatus } from '../../../common/enums/status.enum';
+import { BillingUnit, ContractStatus, GrantStatus, IncidentStatus } from '../../../common/enums/status.enum';
 import { GRANTS_PORT, IGrantsPort } from '../../grants/interfaces/grants-port.interface';
+import { ServiceCatalogService } from '../../service-catalog/services/service-catalog.service';
+import { IncidentsService } from '../../incidents/services/incidents.service';
+import { AuditsService } from '../../audits/services/audits.service';
 
 @Injectable()
 export class ContractsService {
@@ -23,6 +26,9 @@ export class ContractsService {
   constructor(
     @Inject(GRANTS_PORT) private readonly grantsPort: IGrantsPort,
     @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly serviceCatalogService?: ServiceCatalogService,
+    @Optional() private readonly incidentsService?: IncidentsService,
+    @Optional() private readonly auditsService?: AuditsService,
   ) {
     // Seed sample contract for OderaSafe Estate
     const defaultPscId = 'psc-secureforce-001';
@@ -90,6 +96,30 @@ export class ContractsService {
       throw new BadRequestException('Contract start date must be strictly before end date');
     }
 
+    let computedCatalogFee = 0;
+    if (this.serviceCatalogService && dto.serviceCategoryIds?.length > 0) {
+      const catalog = await this.serviceCatalogService.list(pscId);
+      const selected = catalog.filter((cat) =>
+        dto.serviceCategoryIds.includes(cat.id),
+      );
+      for (const cat of selected) {
+        if (cat.billingUnit === BillingUnit.FIXED_MONTHLY) {
+          computedCatalogFee += cat.unitPrice;
+        } else if (cat.billingUnit === BillingUnit.PER_GUARD_PER_SHIFT) {
+          computedCatalogFee += cat.unitPrice * dto.requiredGuardHeadcount * 30;
+        } else {
+          computedCatalogFee += cat.unitPrice * dto.requiredGuardHeadcount;
+        }
+      }
+    }
+
+    const resolvedFee = dto.agreedFee ?? computedCatalogFee;
+    if (!resolvedFee || resolvedFee <= 0) {
+      throw new BadRequestException(
+        'Contract agreedFee must be positive or derivable from selected serviceCategoryIds',
+      );
+    }
+
     const id = `contract-${Date.now()}`;
     const newContract: Contract = {
       id,
@@ -103,7 +133,7 @@ export class ContractsService {
       securityPostRequirements: dto.securityPostRequirements,
       serviceLevelAgreements: dto.serviceLevelAgreements,
       serviceCategoryIds: dto.serviceCategoryIds,
-      agreedFee: dto.agreedFee,
+      agreedFee: resolvedFee,
       currency: dto.currency || 'NGN',
       billingMethod: dto.billingMethod,
       billingFrequency: dto.billingFrequency,
@@ -131,7 +161,7 @@ export class ContractsService {
             securityPostRequirements: dto.securityPostRequirements as any,
             serviceLevelAgreements: dto.serviceLevelAgreements as any,
             serviceCategoryIds: dto.serviceCategoryIds as any,
-            agreedFee: dto.agreedFee,
+            agreedFee: resolvedFee,
             currency: dto.currency || 'NGN',
             billingMethod: dto.billingMethod,
             billingFrequency: dto.billingFrequency,
@@ -275,12 +305,61 @@ export class ContractsService {
     return contract;
   }
 
+  async listExpiringContracts(
+    pscId: string,
+    withinDays: number = 30,
+  ): Promise<Contract[]> {
+    const all = await this.listContracts(pscId);
+    const now = new Date();
+    const horizon = new Date(now.getTime() + withinDays * 86_400_000);
+    return all.filter(
+      (c) =>
+        c.contractStatus === ContractStatus.ACTIVE &&
+        new Date(c.endDate) >= now &&
+        new Date(c.endDate) <= horizon,
+    );
+  }
+
   async terminateContract(
     pscId: string,
     contractId: string,
     dto: TerminateContractDto,
   ): Promise<Contract> {
     const contract = await this.findById(pscId, contractId);
+
+    let openIncidentsHandedOver = 0;
+    let openCorrectiveActionsHandedOver = 0;
+
+    if (this.incidentsService) {
+      try {
+        const incidents = await this.incidentsService.listIncidents(
+          pscId,
+          contract.estateId,
+        );
+        openIncidentsHandedOver = incidents.filter(
+          (i) => i.status !== IncidentStatus.RESOLVED,
+        ).length;
+      } catch {
+        // Fallback
+      }
+    }
+
+    if (this.auditsService) {
+      try {
+        const audits = await this.auditsService.listAudits(
+          pscId,
+          contract.estateId,
+        );
+        openCorrectiveActionsHandedOver = audits.reduce(
+          (sum, a) =>
+            sum +
+            a.correctiveActions.filter((ca) => ca.status !== 'RESOLVED').length,
+          0,
+        );
+      } catch {
+        // Fallback
+      }
+    }
 
     contract.contractStatus = ContractStatus.TERMINATED;
     contract.terminationReason = dto.terminationReason;
@@ -318,6 +397,14 @@ export class ContractsService {
         `Contract ${contract.contractReference} terminated: ${dto.terminationReason}`,
       );
     }
+
+    contract.handoverSummary = {
+      openIncidentsHandedOver,
+      openCorrectiveActionsHandedOver,
+      grantRevoked: relatedGrants.length > 0,
+      handedOverAt: new Date(),
+    };
+    this.contracts.set(contractId, contract);
 
     return contract;
   }

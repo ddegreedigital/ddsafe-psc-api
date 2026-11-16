@@ -3,6 +3,7 @@ import { INestApplication, ValidationPipe } from '@nestjs/common';
 import request from 'supertest';
 import { AppModule } from '../src/app.module';
 import { AllExceptionsFilter } from '../src/common/filters/all-exceptions.filter';
+import { PrismaService } from '../src/common/prisma/prisma.service';
 import { PscVerificationStatus } from '../src/common/enums/status.enum';
 import { UserRole } from '../src/common/enums/role.enum';
 import {
@@ -24,12 +25,18 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
   let oderaEstateAdminToken: string;
   let otherEstateAdminToken: string;
   const estateId = 'estate-oderasafe';
+  const otherEstateId = 'estate-other-999';
   let contractId: string;
+  let otherContractId: string;
+  let oderaGrantId: string;
   let siteId: string;
   let guardId: string;
+  let guard2Id: string;
   let shiftId: string;
   let incidentId: string;
   let auditId: string;
+  let auditActionId: string;
+  let reportId: string;
   let invoiceId: string;
 
   const mockEstateAdminResolver: IEstateAdminResolver = {
@@ -72,6 +79,20 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
     );
     app.useGlobalFilters(new AllExceptionsFilter());
     await app.init();
+
+    const prisma = app.get(PrismaService);
+    if (prisma.isDbConnected) {
+      await prisma.estate.upsert({
+        where: { id: otherEstateId },
+        update: {},
+        create: {
+          id: otherEstateId,
+          name: 'Emerald Gardens Estate',
+          address: '999 Victoria Island, Lagos',
+          totalHouses: 120,
+        },
+      });
+    }
 
     identityClient = app.get(IdentityClientService);
     jest
@@ -365,6 +386,23 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       })
       .expect(201);
     expect(actRes.body.data.isActivated).toBe(true);
+
+    // Step 1 & 4: NSCDC verification & company profile update
+    const profilePatchRes = await request(app.getHttpServer())
+      .patch(`/api/v1/psc/${pscId}`)
+      .set('Authorization', `Bearer ${newPscToken}`)
+      .send({
+        companyColor: '#0B3B60',
+        nscdcLicenceExpiryDate: '2029-12-31T23:59:59.000Z',
+      })
+      .expect(200);
+    expect(profilePatchRes.body.data.companyColor).toBe('#0B3B60');
+
+    const nscdcRes = await request(app.getHttpServer())
+      .post(`/api/v1/psc/${pscId}/verify-nscdc`)
+      .set('Authorization', `Bearer ${newPscToken}`)
+      .expect(200);
+    expect(nscdcRes.body.data.nscdcVerificationStatus).toBe('VERIFIED');
   });
 
   // Criteria 4: Workforce setup & deployment eligibility
@@ -395,6 +433,33 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
 
     expect(guardRes.body.data.isEligibleForDeployment).toBe(true);
     guardId = guardRes.body.data.id;
+
+    const guard2Res = await request(app.getHttpServer())
+      .post('/api/v1/workforce/guards')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .send({
+        firstName: 'Kemi',
+        lastName: 'Adeyemi',
+        employeeReferenceNumber: `EMP-B-${Date.now()}`,
+        phone: `+23480${Math.floor(10000000 + Math.random() * 90000000)}`,
+        address: '18 Allen Avenue, Ikeja, Lagos',
+        guarantor: {
+          fullName: 'Chief Adeyemi',
+          phone: '+2348038888888',
+          address: 'Ikeja, Lagos',
+          relationship: 'Father',
+        },
+        licence: {
+          licenceNumber: `NSCDC/GRD/B-${Date.now()}`,
+          issuingAuthority: 'NSCDC',
+          issueDate: '2024-01-01',
+          expiryDate: '2028-01-01',
+        },
+      })
+      .expect(201);
+
+    expect(guard2Res.body.data.isEligibleForDeployment).toBe(true);
+    guard2Id = guard2Res.body.data.id;
   });
 
   // Criteria 5: Contract & Site onboarding
@@ -463,6 +528,31 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
 
     expect(siteRes.body.data.siteStatus).toBe('AWAITING_AUTHORIZATION');
     siteId = siteRes.body.data.id;
+
+    // Create a second independent estate contract (auto-calculated fee from Service Catalog) for isolation checks
+    const otherContractRes = await request(app.getHttpServer())
+      .post('/api/v1/contracts')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .send({
+        estateId: otherEstateId,
+        contractReference: `CNT-OTH-${Date.now()}`,
+        startDate: '2026-11-01T00:00:00.000Z',
+        endDate: '2027-11-01T00:00:00.000Z',
+        requiredGuardHeadcount: 10,
+        shiftPatterns: ['DAY_12HR'],
+        securityPostRequirements: [{ postName: 'Gate Post', headcount: 4 }],
+        serviceLevelAgreements: {
+          minAttendanceRatePercent: 95,
+          incidentResponseTimeMinutes: 5,
+          patrolCoveragePercent: 90,
+        },
+        serviceCategoryIds: ['srv-001'],
+        billingMethod: 'PER_DEPLOYED_GUARD',
+        billingFrequency: 'MONTHLY',
+      })
+      .expect(201);
+    expect(otherContractRes.body.data.agreedFee).toBeGreaterThan(0);
+    otherContractId = otherContractRes.body.data.id;
   });
 
   // Criteria 6 & 7: Estate Admin grants access (PSC self-grant blocked) and authorized estate appears in portfolio
@@ -506,6 +596,19 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       .expect(201);
 
     expect(grantRes.body.data.approvedBy).toBe('estate.admin@oderasafe.com');
+    oderaGrantId = grantRes.body.data.id;
+
+    // Estate Admin of estate-other-999 also approves an independent grant for cross-estate isolation verification
+    await request(app.getHttpServer())
+      .post(`/api/v1/estates/${otherEstateId}/grants`)
+      .set('Authorization', `Bearer ${otherEstateAdminToken}`)
+      .send({
+        pscId: activePscId,
+        contractId: otherContractId,
+        scopes: ['guards', 'patrol', 'incidents', 'sos_location'],
+        expiresAt: '2028-01-01T00:00:00.000Z',
+      })
+      .expect(201);
 
     // T3 Security check 3: Unrelated PSC gets 404 when trying to inspect estate-oderasafe's grant
     await request(app.getHttpServer())
@@ -558,6 +661,91 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
         shiftEndTime: '2026-11-15T22:00:00.000Z',
       })
       .expect(409);
+
+    // Publish roster & execute Step 10 guard check-in, patrol scan, and check-out
+    const publishRes = await request(app.getHttpServer())
+      .post('/api/v1/roster/publish')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .send({
+        estateId,
+        siteId,
+        startDate: '2026-11-15T00:00:00.000Z',
+        endDate: '2026-11-16T00:00:00.000Z',
+      })
+      .expect(201);
+    expect(publishRes.body.data.isPublished).toBe(true);
+
+    const checkInRes = await request(app.getHttpServer())
+      .post(`/api/v1/roster/shifts/${shiftId}/check-in`)
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .send({
+        checkInAt: '2026-11-15T06:01:00.000Z',
+        notes: 'On duty at Main Gate',
+      })
+      .expect(201);
+    expect(checkInRes.body.data.assignmentStatus).toBe('CHECKED_IN');
+
+    const scanRes = await request(app.getHttpServer())
+      .post(`/api/v1/roster/shifts/${shiftId}/patrol-scan`)
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .send({
+        checkpointId: 'cp-01',
+        qrOrNfcCode: 'QR-CP-01',
+        locationDescription: 'Water Reservoir',
+      })
+      .expect(201);
+    expect(scanRes.body.data.patrolScans.length).toBeGreaterThanOrEqual(1);
+
+    const checkOutRes = await request(app.getHttpServer())
+      .post(`/api/v1/roster/shifts/${shiftId}/check-out`)
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .send({
+        checkOutAt: '2026-11-15T18:00:00.000Z',
+        handoverNotes: 'Clean handover to night relief',
+      })
+      .expect(201);
+    expect(checkOutRes.body.data.assignmentStatus).toBe('COMPLETED');
+
+    // Step 13: Standby pool & rapid replacement for uncovered shift
+    const uncoveredRes = await request(app.getHttpServer())
+      .post('/api/v1/roster/shifts')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .send({
+        estateId,
+        siteId,
+        contractId,
+        postId: 'post-01',
+        postName: 'Main Gate Access Post',
+        guardId,
+        shiftStartTime: '2026-11-16T06:00:00.000Z',
+        shiftEndTime: '2026-11-16T18:00:00.000Z',
+      })
+      .expect(201);
+    const uncoveredShiftId = uncoveredRes.body.data.id;
+
+    await request(app.getHttpServer())
+      .post(`/api/v1/roster/shifts/${uncoveredShiftId}/flag-no-show`)
+      .set('Authorization', `Bearer ${supremeGuardToken}`)
+      .send({ reason: 'Guard called in sick' })
+      .expect(201);
+
+    const standbyRes = await request(app.getHttpServer())
+      .get('/api/v1/standby-pool')
+      .set('Authorization', `Bearer ${supremeGuardToken}`)
+      .expect(200);
+    expect(standbyRes.body.data.some((g: any) => g.id === guard2Id)).toBe(true);
+
+    const replaceRes = await request(app.getHttpServer())
+      .post('/api/v1/standby-pool/dispatch-replacement')
+      .set('Authorization', `Bearer ${supremeGuardToken}`)
+      .send({
+        uncoveredAssignmentId: uncoveredShiftId,
+        replacementGuardId: guard2Id,
+        replacementNotes: 'Standby rapid replacement deployed',
+      })
+      .expect(201);
+    expect(replaceRes.body.data.originalAssignment.assignmentStatus).toBe('REPLACED');
+    expect(replaceRes.body.data.replacementAssignment.guardId).toBe(guard2Id);
   });
 
   // Criteria 10 & 11: Guard triggers SOS or reports incident
@@ -576,6 +764,13 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
     expect(sosRes.body.data.isSos).toBe(true);
     expect(sosRes.body.data.severity).toBe('CRITICAL');
     incidentId = sosRes.body.data.id;
+
+    // Step 11: Supreme Guard cross-estate operations console
+    const opsRes = await request(app.getHttpServer())
+      .get('/api/v1/operations/cross-estate')
+      .set('Authorization', `Bearer ${supremeGuardToken}`)
+      .expect(200);
+    expect(opsRes.body.data.some((e: any) => e.estateId === estateId)).toBe(true);
   });
 
   // Criteria 12: Supreme Guard dispatches replacement/backup
@@ -627,6 +822,17 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
 
     expect(auditRes.body.data.outcome).toBe('COMPLIANT');
     auditId = auditRes.body.data.id;
+    auditActionId = auditRes.body.data.correctiveActions[0].id;
+
+    const actionRes = await request(app.getHttpServer())
+      .patch(`/api/v1/audits/${auditId}/actions/${auditActionId}`)
+      .set('Authorization', `Bearer ${supremeGuardToken}`)
+      .send({
+        status: 'RESOLVED',
+        resolutionNotes: 'New illuminated signage installed',
+      })
+      .expect(200);
+    expect(actionRes.body.data.correctiveActions[0].status).toBe('RESOLVED');
   });
 
   // Criteria 14: Estate-specific service report with strict isolation
@@ -642,14 +848,35 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       })
       .expect(201);
 
+    reportId = reportRes.body.data.id;
     expect(reportRes.body.data.estateId).toBe(estateId);
     expect(reportRes.body.data.metrics.overallSlaMet).toBe(true);
 
     await request(app.getHttpServer())
       .get(
-        `/api/v1/reports/${reportRes.body.data.id}?clientEstateId=estate-different`,
+        `/api/v1/reports/${reportId}?clientEstateId=estate-different`,
       )
       .set('Authorization', `Bearer ${secureForceToken}`)
+      .expect(403);
+
+    // Publish report to client portal and verify Estate Admin estate-isolated viewing
+    const pubRes = await request(app.getHttpServer())
+      .patch(`/api/v1/reports/${reportId}/publish`)
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .expect(200);
+    expect(pubRes.body.data.isPublishedToClient).toBe(true);
+
+    const estateReportsRes = await request(app.getHttpServer())
+      .get('/api/v1/reports')
+      .set('Authorization', `Bearer ${oderaEstateAdminToken}`)
+      .expect(200);
+    expect(estateReportsRes.body.data.some((r: any) => r.id === reportId)).toBe(
+      true,
+    );
+
+    await request(app.getHttpServer())
+      .get(`/api/v1/reports/${reportId}`)
+      .set('Authorization', `Bearer ${otherEstateAdminToken}`)
       .expect(403);
   });
 
@@ -719,8 +946,31 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       .expect(200);
   });
 
-  // Criteria 16, 17 & 18: Contract termination revokes grant immediately
-  it('16, 17 & 18. Contract termination immediately revokes grant while preserving audit logs', async () => {
+  // Criteria 16, 17 & 18: Contract renewal, termination revokes grant immediately while leaving other estates unaffected
+  it('16, 17 & 18. Contract renewal, termination immediately revokes grant, blocks operational access, and leaves other grants intact', async () => {
+    await request(app.getHttpServer())
+      .get('/api/v1/contracts/expiring')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .expect(200);
+
+    const renewRes = await request(app.getHttpServer())
+      .patch(`/api/v1/contracts/${contractId}/renew`)
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .send({
+        newEndDate: '2028-11-01T00:00:00.000Z',
+        revisedAgreedFee: 2600000,
+      })
+      .expect(200);
+    expect(renewRes.body.data.contractStatus).toBe('ACTIVE');
+
+    await request(app.getHttpServer())
+      .patch(`/api/v1/estates/${estateId}/grants/${oderaGrantId}/extend`)
+      .set('Authorization', `Bearer ${oderaEstateAdminToken}`)
+      .send({
+        newExpiresAt: '2028-12-01T00:00:00.000Z',
+      })
+      .expect(200);
+
     const termRes = await request(app.getHttpServer())
       .patch(`/api/v1/contracts/${contractId}/terminate`)
       .set('Authorization', `Bearer ${secureForceToken}`)
@@ -730,6 +980,7 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       .expect(200);
 
     expect(termRes.body.data.contractStatus).toBe('TERMINATED');
+    expect(termRes.body.data.handoverSummary?.grantRevoked).toBe(true);
 
     const grantRes = await request(app.getHttpServer())
       .get(`/api/v1/estates/${estateId}/grants`)
@@ -737,10 +988,76 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       .expect(200);
 
     expect(grantRes.body.data?.status).toBe('REVOKED');
+
+    // Immediately verify EstateGrantGuard blocks subsequent operational requests for terminated estate
+    await request(app.getHttpServer())
+      .post('/api/v1/roster/shifts')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .send({
+        estateId,
+        siteId,
+        contractId,
+        postId: 'post-01',
+        postName: 'Main Gate Access Post',
+        guardId,
+        shiftStartTime: '2026-11-20T06:00:00.000Z',
+        shiftEndTime: '2026-11-20T18:00:00.000Z',
+      })
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/incidents')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .send({
+        estateId,
+        title: 'Post-termination incident access check',
+        description: 'Should be blocked by EstateGrantGuard',
+        severity: 'HIGH',
+        locationDescription: 'Main Gate',
+      })
+      .expect(403);
+
+    // Other estate grant remains ACTIVE and unaffected
+    const otherGrantRes = await request(app.getHttpServer())
+      .get(`/api/v1/estates/${otherEstateId}/grants`)
+      .set('Authorization', `Bearer ${otherEstateAdminToken}`)
+      .expect(200);
+    expect(otherGrantRes.body.data?.status).toBe('ACTIVE');
+
+    const postTermPortfolio = await request(app.getHttpServer())
+      .get('/api/v1/portfolio')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .expect(200);
+    expect(
+      postTermPortfolio.body.data.some((e: any) => e.estateId === otherEstateId),
+    ).toBe(true);
+    expect(
+      postTermPortfolio.body.data.some((e: any) => e.estateId === estateId),
+    ).toBe(false);
   });
 
-  // Criteria 19 & 20: Audit trail inspection by Estate Admin and scoped PSC
-  it('19 & 20. Estate Admin inspects full audit trail while unrelated PSC sees zero entries', async () => {
+  // Criteria 19 & 20: Live prohibited resource denials, Estate Admin audit trail inspection, and tenant scoping
+  it('19 & 20. Blocks and logs live prohibited resource requests, and lets Estate Admin inspect audit trail while unrelated PSC sees zero entries', async () => {
+    await request(app.getHttpServer())
+      .get('/api/v1/wallet/resident-balance')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get('/api/v1/levies')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get('/api/v1/community/posts')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .expect(403);
+
+    await request(app.getHttpServer())
+      .get('/api/v1/kyc/records')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .expect(403);
+
     const logsRes = await request(app.getHttpServer())
       .get(`/api/v1/estates/${estateId}/audit-trail`)
       .set('Authorization', `Bearer ${oderaEstateAdminToken}`)
@@ -750,6 +1067,13 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
     expect(logsRes.body.data.some((l: any) => l.accessResult === 'DENIED')).toBe(
       true,
     );
+    expect(
+      logsRes.body.data.some(
+        (l: any) =>
+          l.accessResult === 'DENIED' &&
+          String(l.resource).includes('/wallet/resident-balance'),
+      ),
+    ).toBe(true);
 
     // Unrelated PSC sees 0 entries for estate-oderasafe
     const otherPscLogs = await request(app.getHttpServer())

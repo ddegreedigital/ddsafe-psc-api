@@ -193,6 +193,20 @@ export class AuditsService {
 
     audit.updatedAt = new Date();
     this.audits.set(auditId, audit);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscAudit.update({
+          where: { id: auditId },
+          data: {
+            correctiveActions: audit.correctiveActions as any,
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return audit;
   }
 }

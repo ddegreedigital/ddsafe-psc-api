@@ -25,7 +25,11 @@ import { Roles } from '../../../common/decorators/roles.decorator';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
 import { UserRole } from '../../../common/enums/role.enum';
 import { RolesGuard } from '../../../common/guards/roles.guard';
-import { CreateGrantDto, RevokeGrantDto } from '../dto/create-grant.dto';
+import {
+  CreateGrantDto,
+  ExtendGrantDto,
+  RevokeGrantDto,
+} from '../dto/create-grant.dto';
 import { GRANTS_PORT, IGrantsPort } from '../interfaces/grants-port.interface';
 
 @ApiTags('PSC Access Management')
@@ -111,6 +115,37 @@ export class GrantsController {
       grant,
       'Grant revoked successfully. Operational access blocked.',
     );
+  }
+
+  @Patch(':grantId/extend')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.ESTATE_ADMIN)
+  @ApiOperation({
+    summary: 'Extend PSC Access Grant Expiry (Estate Admin Only - Step 17)',
+    description:
+      'Extends the expiry timestamp of an existing estate access grant upon contract renewal.',
+  })
+  @ApiResponse({ status: 200, description: 'Grant expiry extended' })
+  async extendGrant(
+    @Param('estateId') estateId: string,
+    @Param('grantId') grantId: string,
+    @CurrentUser() user: CurrentUserPayload,
+    @Body() dto: ExtendGrantDto,
+  ) {
+    if (
+      user.principalType !== 'ESTATE_ADMIN' ||
+      user.estateId !== estateId
+    ) {
+      throw new ForbiddenException(
+        'Access denied: Only the Estate Admin of this estate can extend a PSC access grant',
+      );
+    }
+
+    const grant = await this.grantsPort.extendGrant(
+      grantId,
+      new Date(dto.newExpiresAt),
+    );
+    return new ApiResponseDto(grant, 'Grant expiry extended successfully');
   }
 
   @Get()
