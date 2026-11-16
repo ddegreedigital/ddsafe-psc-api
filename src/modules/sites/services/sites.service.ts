@@ -16,12 +16,16 @@ import {
   SecurityPostDto,
   PatrolCheckpointDto,
 } from '../dto/create-site.dto';
+import { EstateSyncService } from '../../psc-integration/services/estate-sync.service';
 
 @Injectable()
 export class SitesService {
   private sites: Map<string, SiteProfile> = new Map();
 
-  constructor(@Optional() private readonly prisma?: PrismaService) {
+  constructor(
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly estateSyncService?: EstateSyncService,
+  ) {
     // Seed sample site profile for OderaSafe Estate in memory
     const defaultPscId = 'psc-secureforce-001';
     const seedSite: SiteProfile = {
@@ -166,6 +170,8 @@ export class SitesService {
       }
     }
 
+    await this.estateSyncService?.enqueueSiteDetailsSync(siteProfile);
+
     return siteProfile;
   }
 
@@ -231,6 +237,8 @@ export class SitesService {
       }
     }
 
+    await this.estateSyncService?.enqueueSiteDetailsSync(site);
+
     return site;
   }
 
@@ -262,6 +270,8 @@ export class SitesService {
       }
     }
 
+    await this.estateSyncService?.enqueueSiteDetailsSync(site);
+
     return site;
   }
 
@@ -292,6 +302,8 @@ export class SitesService {
         // Fallback
       }
     }
+
+    await this.estateSyncService?.enqueueSiteDetailsSync(site);
 
     return site;
   }

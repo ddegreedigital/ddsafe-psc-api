@@ -17,6 +17,7 @@ import {
 } from '../interfaces/qoreid.interface';
 import { QoreIdService } from './qoreid.service';
 import { PscVerificationStatus } from '../../../common/enums/status.enum';
+import { EstateSyncService } from '../../psc-integration/services/estate-sync.service';
 
 export interface PscCompany {
   id: string;
@@ -56,6 +57,7 @@ export class PscCompanyService {
     private readonly prisma: PrismaService,
     private readonly authService: AuthService,
     @Optional() qoreIdService?: QoreIdService,
+    @Optional() private readonly estateSyncService?: EstateSyncService,
   ) {
     this.qoreIdService = qoreIdService || new QoreIdService(this.configService);
     this.minQualifyingEstates = Number(
@@ -235,6 +237,8 @@ export class PscCompanyService {
       unknown
     >;
 
+    await this.estateSyncService?.enqueueCompanySync(newCompany);
+
     return newCompany;
   }
 
@@ -300,6 +304,8 @@ export class PscCompanyService {
         },
       });
     }
+
+    await this.estateSyncService?.enqueueCompanySync(company);
 
     return {
       company,
@@ -402,6 +408,8 @@ export class PscCompanyService {
           });
         }
 
+        await this.estateSyncService?.enqueueCompanySync(company);
+
         return {
           received: true,
           pscId: company.id,
@@ -440,6 +448,8 @@ export class PscCompanyService {
         },
       });
     }
+
+    await this.estateSyncService?.enqueueCompanySync(company);
 
     return company;
   }
@@ -492,6 +502,8 @@ export class PscCompanyService {
         },
       });
     }
+
+    await this.estateSyncService?.enqueueCompanySync(company);
 
     return company;
   }

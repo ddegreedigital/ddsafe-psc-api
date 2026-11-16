@@ -1,8 +1,11 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { ScheduleModule } from '@nestjs/schedule';
 import { PrismaModule } from './common/prisma/prisma.module';
+import { PscIntegrationModule } from './modules/psc-integration/psc-integration.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { GrantsModule } from './modules/grants/grants.module';
+import { PscSosModule } from './modules/psc-sos/psc-sos.module';
 import { PscCompanyModule } from './modules/psc-company/psc-company.module';
 import { PortfolioModule } from './modules/portfolio/portfolio.module';
 import { OperationsModule } from './modules/operations/operations.module';
@@ -26,11 +29,14 @@ import { AdminModule } from './modules/admin/admin.module';
       isGlobal: true,
       envFilePath: '.env',
     }),
+    ScheduleModule.forRoot(),
     PrismaModule,
+    PscIntegrationModule,
     AuthModule,
     HealthModule,
     AccessAuditModule,
     GrantsModule,
+    PscSosModule,
     PscCompanyModule,
     WorkforceModule,
     ServiceCatalogModule,

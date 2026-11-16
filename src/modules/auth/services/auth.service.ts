@@ -36,6 +36,7 @@ import {
   IdentityClientService,
   OnboardingRequestResult,
 } from './identity-client.service';
+import { EstateSyncService } from '../../psc-integration/services/estate-sync.service';
 
 export interface PscUserRecord {
   id: string;
@@ -87,6 +88,8 @@ export class AuthService {
     @Optional()
     @Inject(ESTATE_ADMIN_RESOLVER)
     private readonly estateAdminResolver?: IEstateAdminResolver,
+    @Optional()
+    private readonly estateSyncService?: EstateSyncService,
   ) {
     this.isTestEnv =
       this.configService.get<string>('NODE_ENV', 'development') === 'test';
@@ -608,6 +611,7 @@ export class AuthService {
       if (!current) {
         throw new NotFoundException(`PSC user ${userId} not found`);
       }
+      await this.estateSyncService?.enqueueMemberSync(current);
       return {
         user: this.sanitizeUser(current),
         onboarding: {
@@ -626,8 +630,10 @@ export class AuthService {
             passwordHash: null,
           },
         });
+        const mapped = this.mapFromDb(updated);
+        await this.estateSyncService?.enqueueMemberSync(mapped);
         return {
-          user: this.sanitizeUser(this.mapFromDb(updated)),
+          user: this.sanitizeUser(mapped),
           onboarding,
         };
       }
@@ -638,6 +644,7 @@ export class AuthService {
           memUser.identityId = onboarding.identityId;
           memUser.passwordHash = undefined;
           this.testMemoryUsers.set(userId, memUser);
+          await this.estateSyncService?.enqueueMemberSync(memUser);
           return {
             user: this.sanitizeUser(memUser),
             onboarding,
@@ -650,6 +657,7 @@ export class AuthService {
     if (!current) {
       throw new NotFoundException(`PSC user ${userId} not found`);
     }
+    await this.estateSyncService?.enqueueMemberSync(current);
     return {
       user: this.sanitizeUser(current),
       onboarding,
@@ -979,7 +987,9 @@ export class AuthService {
             passwordHash: null,
           },
         });
-        return this.mapFromDb(updated);
+        const mapped = this.mapFromDb(updated);
+        await this.estateSyncService?.enqueueMemberSync(mapped);
+        return mapped;
       }
 
       return this.mapFromDb(row);
@@ -995,6 +1005,7 @@ export class AuthService {
             user.identityId = sub;
             user.passwordHash = undefined;
             this.testMemoryUsers.set(user.id, user);
+            await this.estateSyncService?.enqueueMemberSync(user);
           }
           return user;
         }

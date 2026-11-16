@@ -1,7 +1,12 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { EstateGrant, IGrantsPort } from '../interfaces/grants-port.interface';
-import { GrantScope } from '../../../common/enums/scope.enum';
+import {
+  fromEstateScope,
+  GrantScope,
+  toEstateScope,
+} from '../../../common/enums/scope.enum';
 import { GrantStatus } from '../../../common/enums/status.enum';
 
 @Injectable()
@@ -39,25 +44,28 @@ export class PrismaGrantsService implements IGrantsPort {
             status: 'ACTIVE',
             expiresAt: { gt: new Date() },
           },
+          orderBy: { createdAt: 'desc' },
         });
-        if (grant) return this.mapToDomain(grant);
+        return grant ? this.mapToDomain(grant) : null;
       } catch {
         // Fallback to local
       }
     }
 
     const now = new Date();
-    for (const grant of this.localGrants.values()) {
-      if (
-        grant.pscId === pscId &&
-        grant.estateId === estateId &&
-        grant.status === GrantStatus.ACTIVE &&
-        new Date(grant.expiresAt) > now
-      ) {
-        return grant;
-      }
-    }
-    return null;
+    const activeGrants = Array.from(this.localGrants.values())
+      .filter(
+        (grant) =>
+          grant.pscId === pscId &&
+          grant.estateId === estateId &&
+          grant.status === GrantStatus.ACTIVE &&
+          new Date(grant.expiresAt) > now,
+      )
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      );
+    return activeGrants[0] || null;
   }
 
   async findGrantByEstate(estateId: string, pscId?: string): Promise<EstateGrant | null> {
@@ -70,7 +78,7 @@ export class PrismaGrantsService implements IGrantsPort {
           },
           orderBy: { createdAt: 'desc' },
         });
-        if (grant) return this.mapToDomain(grant);
+        return grant ? this.mapToDomain(grant) : null;
       } catch {
         // Fallback to local
       }
@@ -89,7 +97,7 @@ export class PrismaGrantsService implements IGrantsPort {
           where: { pscId },
           orderBy: { createdAt: 'desc' },
         });
-        if (grants.length > 0) return grants.map((g) => this.mapToDomain(g));
+        return grants.map((g) => this.mapToDomain(g));
       } catch {
         // Fallback to local
       }
@@ -101,9 +109,11 @@ export class PrismaGrantsService implements IGrantsPort {
   async createGrant(
     grantData: Omit<EstateGrant, 'id' | 'createdAt' | 'status'>,
   ): Promise<EstateGrant> {
-    const id = `grant-${Date.now()}`;
+    const id = `grant-${crypto.randomUUID()}`;
+    const normalizedScopes = grantData.scopes.map((s) => fromEstateScope(s));
     const newGrant: EstateGrant = {
       ...grantData,
+      scopes: normalizedScopes,
       id,
       status: GrantStatus.ACTIVE,
       createdAt: new Date(),
@@ -118,7 +128,7 @@ export class PrismaGrantsService implements IGrantsPort {
             pscId: grantData.pscId,
             estateId: grantData.estateId,
             contractId: grantData.contractId,
-            scopes: grantData.scopes as any,
+            scopes: grantData.scopes.map((s) => toEstateScope(s)) as any,
             expiresAt: grantData.expiresAt,
             approvedBy: grantData.approvedBy,
             status: 'ACTIVE',
@@ -195,7 +205,9 @@ export class PrismaGrantsService implements IGrantsPort {
       pscId: record.pscId,
       estateId: record.estateId,
       contractId: record.contractId,
-      scopes: record.scopes as GrantScope[],
+      scopes: Array.isArray(record.scopes)
+        ? record.scopes.map((s: string) => fromEstateScope(s))
+        : [],
       status: record.status as GrantStatus,
       expiresAt: record.expiresAt,
       approvedBy: record.approvedBy,

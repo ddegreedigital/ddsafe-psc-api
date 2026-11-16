@@ -74,6 +74,9 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
     await app.init();
 
     identityClient = app.get(IdentityClientService);
+    jest
+      .spyOn(identityClient, 'hasServiceCredentials', 'get')
+      .mockReturnValue(false);
 
     // Issue test Estate Admin tokens for estate-oderasafe and estate-other-999
     oderaEstateAdminToken = identityClient.signLocalToken({
@@ -754,5 +757,154 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
       .set('Authorization', `Bearer ${newPscToken}`)
       .expect(200);
     expect(otherPscLogs.body.data.length).toBe(0);
+  });
+
+  // Criteria 21: End-to-end PSC access request, site details sync, and Supreme Guard SOS backup inbox lifecycle
+  it('21. End-to-end PSC access request, site details sync, and Supreme Guard SOS backup inbox lifecycle', async () => {
+    // 1. PSC Super Admin submits estate access request (stays PENDING) and syncs site details
+    const accessReqRes = await request(app.getHttpServer())
+      .post('/api/v1/psc/access-requests')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .send({
+        estateId,
+        contractId,
+        requestedScopes: ['sos_location', 'incidents'],
+        note: 'Need SOS backup and incident context for rapid dispatch',
+      })
+      .expect(201);
+    expect(accessReqRes.body.data.status).toBe('PENDING');
+
+    await request(app.getHttpServer())
+      .post('/api/v1/psc/site-details')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .send({ siteId })
+      .expect(200);
+
+    // 2. D-Degree Platform Admin triggers Estate API resync and inspects outbox
+    const syncRes = await request(app.getHttpServer())
+      .post('/api/v1/admin/psc/psc-secureforce-001/estate-sync')
+      .set('Authorization', `Bearer ${platformAdminToken}`)
+      .expect(200);
+    expect(syncRes.body.data.pscId).toBe('psc-secureforce-001');
+
+    const outboxRes = await request(app.getHttpServer())
+      .get('/api/v1/admin/psc/estate-sync/outbox?pscId=psc-secureforce-001')
+      .set('Authorization', `Bearer ${platformAdminToken}`)
+      .expect(200);
+    expect(outboxRes.body.data.length).toBeGreaterThanOrEqual(1);
+
+    // 3. Non-Supreme-Guard cannot access SOS inbox (403 Forbidden)
+    await request(app.getHttpServer())
+      .get('/api/v1/psc/sos/inbox')
+      .set('Authorization', `Bearer ${secureForceToken}`)
+      .expect(403);
+
+    // 4. Estate Admin approves grant with ONLY sos_location (without incidents)
+    const sosGrantRes = await request(app.getHttpServer())
+      .post(`/api/v1/estates/${estateId}/grants`)
+      .set('Authorization', `Bearer ${oderaEstateAdminToken}`)
+      .send({
+        pscId: 'psc-secureforce-001',
+        contractId,
+        scopes: ['sos_location'],
+        expiresAt: '2028-01-01T00:00:00.000Z',
+      })
+      .expect(201);
+    const sosGrantId = sosGrantRes.body.data.id;
+
+    // 5. Route Guard SOS backup request and verify deduplication on repeat
+    const incidentKey = `inc-sos-e2e-${Date.now()}`;
+    const routeRes = await request(app.getHttpServer())
+      .post('/api/v1/psc/integration/sos-backup-requests')
+      .set('Authorization', `Bearer ${platformAdminToken}`)
+      .send({
+        incidentId: incidentKey,
+        pscId: 'psc-secureforce-001',
+        estateId,
+        estateName: 'OderaSafe Estate',
+        guardId,
+        guardName: 'Tari Briggs',
+        requestType: 'IMMEDIATE',
+        location: {
+          zone: 'North Gate',
+          locationDescription: 'North Perimeter Gate',
+          latitude: 6.5244,
+          longitude: 3.3792,
+        },
+        relatedIncident: {
+          id: incidentKey,
+          title: 'Perimeter breach distress signal',
+          severity: 'CRITICAL',
+          status: 'ACTIVE',
+        },
+      })
+      .expect(201);
+    expect(routeRes.body.data.routed).toBe(true);
+    expect(routeRes.body.data.deduplicated).toBe(false);
+    const inboxItemId = routeRes.body.data.item.id;
+
+    const dupRouteRes = await request(app.getHttpServer())
+      .post('/api/v1/psc/integration/sos-backup-requests')
+      .set('Authorization', `Bearer ${platformAdminToken}`)
+      .send({
+        incidentId: incidentKey,
+        pscId: 'psc-secureforce-001',
+        estateId,
+        guardId,
+        requestType: 'LATER',
+      })
+      .expect(201);
+    expect(dupRouteRes.body.data.deduplicated).toBe(true);
+
+    // 6. Supreme Guard reads inbox: sees location, but relatedIncident is omitted (incidents scope not granted)
+    const inboxRes = await request(app.getHttpServer())
+      .get('/api/v1/psc/sos/inbox')
+      .set('Authorization', `Bearer ${supremeGuardToken}`)
+      .expect(200);
+    const matchedItem = inboxRes.body.data.find(
+      (i: any) => i.id === inboxItemId,
+    );
+    expect(matchedItem).toBeDefined();
+    expect(matchedItem.location?.zone).toBe('North Gate');
+    expect(matchedItem.relatedIncident).toBeUndefined();
+
+    // 7. Supreme Guard acknowledges and dispatches backup
+    const ackRes = await request(app.getHttpServer())
+      .post(`/api/v1/psc/sos/inbox/${inboxItemId}/acknowledge`)
+      .set('Authorization', `Bearer ${supremeGuardToken}`)
+      .send({ note: 'Supreme Guard reviewing distress alert' })
+      .expect(200);
+    expect(ackRes.body.data.status).toBe('ACKNOWLEDGED');
+
+    const dispRes = await request(app.getHttpServer())
+      .post(`/api/v1/psc/sos/inbox/${inboxItemId}/dispatch`)
+      .set('Authorization', `Bearer ${supremeGuardToken}`)
+      .send({
+        backupGuardId: guardId,
+        note: 'Patrol team deployed to North Gate',
+      })
+      .expect(200);
+    expect(dispRes.body.data.status).toBe('DISPATCHED');
+    expect(dispRes.body.data.backupGuardId).toBe(guardId);
+
+    // 8. Estate Admin revokes grant -> Supreme Guard immediately loses inbox access
+    await request(app.getHttpServer())
+      .patch(`/api/v1/estates/${estateId}/grants/${sosGrantId}/revoke`)
+      .set('Authorization', `Bearer ${oderaEstateAdminToken}`)
+      .send({ reason: 'End of emergency verification drill' })
+      .expect(200);
+
+    const postRevokeInbox = await request(app.getHttpServer())
+      .get('/api/v1/psc/sos/inbox')
+      .set('Authorization', `Bearer ${supremeGuardToken}`)
+      .expect(200);
+    expect(
+      postRevokeInbox.body.data.some((i: any) => i.id === inboxItemId),
+    ).toBe(false);
+
+    await request(app.getHttpServer())
+      .get(`/api/v1/psc/sos/inbox/${inboxItemId}`)
+      .set('Authorization', `Bearer ${supremeGuardToken}`)
+      .expect(403);
   });
 });

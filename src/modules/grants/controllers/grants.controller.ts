@@ -39,9 +39,10 @@ export class GrantsController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ESTATE_ADMIN)
   @ApiOperation({
-    summary: 'Grant PSC Access (Estate Admin Only)',
+    deprecated: true,
+    summary: 'Grant PSC Access (Estate Admin Only — Deprecated in PSC API)',
     description:
-      'Estate Admin explicitly authorizes a PSC to access permitted operational scopes for this estate.',
+      'Deprecated: Grant approval is owned by the Estate API (/_dds8/v1/psc/access-grants). Retained temporarily for backward compatibility.',
   })
   @ApiResponse({
     status: 201,
@@ -80,9 +81,10 @@ export class GrantsController {
   @UseGuards(RolesGuard)
   @Roles(UserRole.ESTATE_ADMIN)
   @ApiOperation({
-    summary: 'Revoke PSC Access (Estate Admin Only)',
+    deprecated: true,
+    summary: 'Revoke PSC Access (Estate Admin Only — Deprecated in PSC API)',
     description:
-      'Immediately revokes the PSC access grant. Any subsequent requests for operational data will be blocked.',
+      'Deprecated: Grant revocation is owned by the Estate API (/_dds8/v1/psc/access-grants). Retained temporarily for backward compatibility.',
   })
   @ApiResponse({ status: 200, description: 'Grant revoked immediately' })
   async revokeGrant(

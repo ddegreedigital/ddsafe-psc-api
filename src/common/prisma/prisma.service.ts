@@ -5,9 +5,11 @@ import { PrismaClient } from '@prisma/client';
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
   private isConnected = false;
+  private pool?: { end?: () => Promise<void> };
 
   constructor() {
     let clientOptions: any;
+    let pgPool: { end?: () => Promise<void> } | undefined;
 
     if (process.env.PRISMA_ACCELERATE_URL) {
       clientOptions = { accelerateUrl: process.env.PRISMA_ACCELERATE_URL };
@@ -23,6 +25,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
           process.env.DATABASE_URL ||
           'postgresql://postgres:postgres@localhost:5432/ddsafe_hub?schema=public';
         const pool = new Pool({ connectionString: dbUrl });
+        pgPool = pool;
         adapter = new PrismaPg(pool);
       } catch {
         // Graceful fallback adapter when @prisma/adapter-pg is not present
@@ -41,6 +44,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     }
 
     super(clientOptions);
+    this.pool = pgPool;
   }
 
   async onModuleInit() {
@@ -64,5 +68,6 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
     if (this.isConnected) {
       await this.$disconnect();
     }
+    await this.pool?.end?.();
   }
 }
