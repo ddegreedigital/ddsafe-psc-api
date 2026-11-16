@@ -8,6 +8,10 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Roles } from '../../../common/decorators/roles.decorator';
+import { RequireScope } from '../../../common/decorators/scope.decorator';
+import { UserRole } from '../../../common/enums/role.enum';
+import { GrantScope } from '../../../common/enums/scope.enum';
 import { AuditsService } from '../services/audits.service';
 import {
   CreateSiteAuditDto,
@@ -22,6 +26,13 @@ export class AuditsController {
   constructor(private readonly auditsService: AuditsService) {}
 
   @Post()
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @RequireScope(GrantScope.PATROL)
   @ApiOperation({
     summary: 'Record Site Audit & Corrective Actions (Step 14)',
     description:
@@ -37,6 +48,12 @@ export class AuditsController {
   }
 
   @Get()
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'List Site Audits',
     description: 'Retrieves all inspection audits for the PSC, optionally filtered by estate ID.',
@@ -51,6 +68,12 @@ export class AuditsController {
   }
 
   @Get(':id')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({ summary: 'Get Site Audit Details & Action Items' })
   async getAudit(
     @Query('pscId') pscId: string = 'psc-secureforce-001',
@@ -61,6 +84,12 @@ export class AuditsController {
   }
 
   @Patch(':id/actions/:actionId')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Update Corrective Action Status (Step 14)',
     description: 'Marks an assigned corrective action as OPEN, IN_PROGRESS, or RESOLVED with notes.',

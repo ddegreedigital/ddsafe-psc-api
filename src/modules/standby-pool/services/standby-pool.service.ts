@@ -1,7 +1,9 @@
 import {
   BadRequestException,
+  ForbiddenException,
+  Inject,
   Injectable,
-  NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { WorkforceService } from '../../workforce/services/workforce.service';
 import { RosterService } from '../../roster/services/roster.service';
@@ -11,13 +13,19 @@ import {
   DispatchReplacementDto,
 } from '../dto/standby-pool.dto';
 import { AssignmentStatus } from '../../../common/enums/status.enum';
+import { GrantScope } from '../../../common/enums/scope.enum';
 import { ShiftAssignment } from '../../roster/interfaces/roster.interface';
+import {
+  GRANTS_PORT,
+  IGrantsPort,
+} from '../../grants/interfaces/grants-port.interface';
 
 @Injectable()
 export class StandbyPoolService {
   constructor(
     private readonly workforceService: WorkforceService,
     private readonly rosterService: RosterService,
+    @Optional() @Inject(GRANTS_PORT) private readonly grantsPort?: IGrantsPort,
   ) {}
 
   /**
@@ -70,6 +78,16 @@ export class StandbyPoolService {
     // 1. Fetch original assignment
     const original = await this.rosterService.findById(pscId, dto.uncoveredAssignmentId);
 
+    // 1b. Verify active estate grant with GUARDS scope
+    if (this.grantsPort) {
+      const grant = await this.grantsPort.findActiveGrant(pscId, original.estateId);
+      if (!grant || !grant.scopes.includes(GrantScope.GUARDS)) {
+        throw new ForbiddenException(
+          `Access denied: Active estate grant with GUARDS scope is required to dispatch replacement for estate ${original.estateId}`,
+        );
+      }
+    }
+
     // 2. Fetch and validate replacement guard
     const replacementGuard = await this.workforceService.findById(
       pscId,
@@ -82,13 +100,16 @@ export class StandbyPoolService {
       );
     }
 
-    // 3. Mark original assignment as REPLACED and preserve history
-    original.assignmentStatus = AssignmentStatus.REPLACED;
-    original.notes = original.notes
-      ? `${original.notes} | Replaced by ${replacementGuard.firstName} ${replacementGuard.lastName} (${dto.replacementNotes || 'Emergency standby dispatch'})`
-      : `Replaced by ${replacementGuard.firstName} ${replacementGuard.lastName} (${dto.replacementNotes || 'Emergency standby dispatch'})`;
-    original.modifiedBy = dispatcher;
-    original.updatedAt = new Date();
+    const replacementGuardName = `${replacementGuard.firstName} ${replacementGuard.lastName}`;
+
+    // 3. Mark original assignment as REPLACED in memory and DB, preserving history
+    const updatedOriginal = await this.rosterService.markShiftReplaced(
+      pscId,
+      original.id,
+      replacementGuardName,
+      dto.replacementNotes,
+      dispatcher,
+    );
 
     // 4. Create new replacement shift assignment
     const replacementAssignment = await this.rosterService.assignGuardToShift(
@@ -100,15 +121,20 @@ export class StandbyPoolService {
         postId: original.postId,
         postName: original.postName,
         guardId: dto.replacementGuardId,
-        shiftStartTime: original.shiftStartTime.toISOString(),
-        shiftEndTime: original.shiftEndTime.toISOString(),
+        shiftStartTime: new Date(original.shiftStartTime).toISOString(),
+        shiftEndTime: new Date(original.shiftEndTime).toISOString(),
         notes: `Standby replacement for original shift ${original.id}. Reason: ${dto.replacementNotes || 'No-show / absence replacement'}`,
       },
       dispatcher,
+      {
+        replacementForShiftId: original.id,
+        replacementReason:
+          dto.replacementNotes || 'No-show / absence replacement',
+      },
     );
 
     return {
-      originalAssignment: original,
+      originalAssignment: updatedOriginal,
       replacementAssignment,
     };
   }

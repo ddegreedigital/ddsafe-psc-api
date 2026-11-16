@@ -8,6 +8,8 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Roles } from '../../../common/decorators/roles.decorator';
+import { UserRole } from '../../../common/enums/role.enum';
 import { ContractsService } from '../services/contracts.service';
 import {
   CreateContractDto,
@@ -23,6 +25,12 @@ export class ContractsController {
   constructor(private readonly contractsService: ContractsService) {}
 
   @Post()
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Create Estate Security Contract (Step 5)',
     description:
@@ -41,6 +49,14 @@ export class ContractsController {
   }
 
   @Get()
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.ESTATE_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'List Contracts',
     description: 'Retrieves all contracts for the PSC, optionally filtered by estate ID.',
@@ -54,7 +70,40 @@ export class ContractsController {
     return new ApiResponseDto(contracts, 'Contracts fetched successfully');
   }
 
+  @Get('expiring')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.ESTATE_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'List Contracts Approaching Expiry (Step 17)',
+    description: 'Identifies active contracts expiring within the requested window (default 30 days).',
+  })
+  @ApiQuery({ name: 'withinDays', required: false, type: Number })
+  async listExpiringContracts(
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Query('withinDays') withinDays?: number,
+  ) {
+    const contracts = await this.contractsService.listExpiringContracts(
+      pscId,
+      withinDays ? Number(withinDays) : 30,
+    );
+    return new ApiResponseDto(contracts, 'Expiring contracts fetched successfully');
+  }
+
   @Get(':id')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.ESTATE_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({ summary: 'Get Contract Details' })
   async getContract(
     @Query('pscId') pscId: string = 'psc-secureforce-001',
@@ -65,6 +114,12 @@ export class ContractsController {
   }
 
   @Patch(':id/renew')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.ESTATE_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Renew Contract (Step 17)',
     description: 'Extends contract expiration date and updates agreed terms upon mutual agreement.',
@@ -79,6 +134,12 @@ export class ContractsController {
   }
 
   @Patch(':id/terminate')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.ESTATE_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Terminate Contract (Step 17)',
     description:

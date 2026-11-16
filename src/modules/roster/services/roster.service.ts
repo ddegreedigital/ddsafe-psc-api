@@ -8,14 +8,20 @@ import {
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
   ShiftAssignment,
+  ShiftPatrolScan,
   MasterRosterPeriod,
 } from '../interfaces/roster.interface';
 import {
   CreateShiftAssignmentDto,
+  FlagNoShowDto,
   PublishRosterDto,
   QueryRosterDto,
+  RecordPatrolScanDto,
+  ShiftCheckInDto,
+  ShiftCheckOutDto,
 } from '../dto/create-shift-assignment.dto';
 import { WorkforceService } from '../../workforce/services/workforce.service';
+import { SitesService } from '../../sites/services/sites.service';
 import { AssignmentStatus } from '../../../common/enums/status.enum';
 
 @Injectable()
@@ -25,6 +31,7 @@ export class RosterService {
   constructor(
     private readonly workforceService: WorkforceService,
     @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly sitesService?: SitesService,
   ) {
     // Seed initial assignment for guard-001 (Emeka Okafor)
     const defaultPscId = 'psc-secureforce-001';
@@ -59,6 +66,7 @@ export class RosterService {
     pscId: string,
     dto: CreateShiftAssignmentDto,
     performedBy: string = 'operations@secureforce.ng',
+    replacementMeta?: { replacementForShiftId?: string; replacementReason?: string },
   ): Promise<ShiftAssignment> {
     // 1. Verify guard belongs to workforce pool
     const guard = await this.workforceService.findById(pscId, dto.guardId);
@@ -84,7 +92,7 @@ export class RosterService {
           where: {
             pscId,
             guardId: dto.guardId,
-            shiftStatus: { not: 'CANCELLED' },
+            shiftStatus: { notIn: ['CANCELLED', 'REPLACED'] },
             AND: [
               { shiftStartTime: { lt: newEnd } },
               { shiftEndTime: { gt: newStart } },
@@ -119,7 +127,7 @@ export class RosterService {
       }
     }
 
-    const id = `shift-${Date.now()}`;
+    const id = `shift-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
     const assignment: ShiftAssignment = {
       id,
       pscId,
@@ -134,6 +142,9 @@ export class RosterService {
       shiftEndTime: newEnd,
       assignmentStatus: AssignmentStatus.SCHEDULED,
       isPublished: false,
+      patrolScans: [],
+      replacementForShiftId: replacementMeta?.replacementForShiftId,
+      replacementReason: replacementMeta?.replacementReason,
       notes: dto.notes,
       createdBy: performedBy,
       modifiedBy: performedBy,
@@ -158,6 +169,8 @@ export class RosterService {
             shiftStartTime: newStart,
             shiftEndTime: newEnd,
             shiftStatus: 'SCHEDULED',
+            replacementForShiftId: replacementMeta?.replacementForShiftId,
+            replacementReason: replacementMeta?.replacementReason,
           },
         });
       } catch {
@@ -176,14 +189,29 @@ export class RosterService {
     const start = new Date(dto.startDate);
     const end = new Date(dto.endDate);
 
-    const matching = Array.from(this.assignments.values()).filter(
-      (a) =>
-        a.pscId === pscId &&
-        a.estateId === dto.estateId &&
-        a.siteId === dto.siteId &&
-        new Date(a.shiftStartTime) >= start &&
-        new Date(a.shiftEndTime) <= end,
-    );
+    let totalRequiredPosts = 4;
+    if (this.sitesService) {
+      try {
+        const site = await this.sitesService.findById(pscId, dto.siteId);
+        const computed = site.securityPosts.reduce(
+          (sum, post) => sum + (post.requiredGuardsPerShift || 1),
+          0,
+        );
+        if (computed > 0) {
+          totalRequiredPosts = computed;
+        }
+      } catch {
+        // Fallback to default 4 when site is not registered locally
+      }
+    }
+
+    const estateAssignments = await this.listAssignments(pscId, {
+      estateId: dto.estateId,
+      startDate: dto.startDate,
+      endDate: dto.endDate,
+    });
+
+    const matching = estateAssignments.filter((a) => a.siteId === dto.siteId);
 
     matching.forEach((a) => {
       a.isPublished = true;
@@ -197,15 +225,31 @@ export class RosterService {
       siteId: dto.siteId,
       startDate: start,
       endDate: end,
-      totalRequiredPosts: 4,
+      totalRequiredPosts,
       totalScheduledAssignments: matching.length,
-      uncoveredShiftsCount: Math.max(0, 4 - matching.length),
+      uncoveredShiftsCount: Math.max(0, totalRequiredPosts - matching.length),
       isPublished: true,
       assignments: matching,
     };
   }
 
+  private mapPrismaStatus(status: string): AssignmentStatus {
+    switch (status) {
+      case 'ONGOING':
+        return AssignmentStatus.CHECKED_IN;
+      case 'COMPLETED':
+        return AssignmentStatus.COMPLETED;
+      case 'MISSED':
+        return AssignmentStatus.NO_SHOW;
+      case 'REPLACED':
+        return AssignmentStatus.REPLACED;
+      default:
+        return AssignmentStatus.SCHEDULED;
+    }
+  }
+
   private mapFromDb(db: any): ShiftAssignment {
+    const cached = this.assignments.get(db.id);
     return {
       id: db.id,
       pscId: db.pscId,
@@ -215,13 +259,21 @@ export class RosterService {
       postId: db.postId,
       postName: db.postName,
       guardId: db.guardId,
-      guardName: `Guard ${db.guardId}`,
+      guardName: cached?.guardName || `Guard ${db.guardId}`,
       shiftStartTime: db.shiftStartTime,
       shiftEndTime: db.shiftEndTime,
-      assignmentStatus: (db.shiftStatus as AssignmentStatus) || AssignmentStatus.SCHEDULED,
-      isPublished: true,
-      createdBy: 'supreme.guard@secureforce.ng',
-      modifiedBy: 'supreme.guard@secureforce.ng',
+      assignmentStatus:
+        cached?.assignmentStatus || this.mapPrismaStatus(db.shiftStatus),
+      isPublished: cached?.isPublished ?? true,
+      checkInAt: cached?.checkInAt,
+      checkOutAt: cached?.checkOutAt,
+      handoverNotes: cached?.handoverNotes,
+      patrolScans: cached?.patrolScans || [],
+      replacementForShiftId: db.replacementForShiftId || undefined,
+      replacementReason: db.replacementReason || undefined,
+      notes: cached?.notes,
+      createdBy: cached?.createdBy || 'supreme.guard@secureforce.ng',
+      modifiedBy: cached?.modifiedBy || 'supreme.guard@secureforce.ng',
       createdAt: db.createdAt,
       updatedAt: db.updatedAt,
     };
@@ -230,9 +282,15 @@ export class RosterService {
   async listAssignments(pscId: string, query: QueryRosterDto): Promise<ShiftAssignment[]> {
     if (this.prisma?.isDbConnected) {
       try {
-        const where: any = { pscId };
+        const where: any = { pscId, shiftStatus: { not: 'CANCELLED' } };
         if (query.estateId) where.estateId = query.estateId;
         if (query.guardId) where.guardId = query.guardId;
+        if (query.startDate) {
+          where.shiftStartTime = { gte: new Date(query.startDate) };
+        }
+        if (query.endDate) {
+          where.shiftEndTime = { lte: new Date(query.endDate) };
+        }
         const dbShifts = await this.prisma.pscRosterShift.findMany({
           where,
           orderBy: { shiftStartTime: 'asc' },
@@ -288,8 +346,173 @@ export class RosterService {
     return assignment;
   }
 
-  async deleteAssignment(pscId: string, assignmentId: string): Promise<void> {
+  async checkInShift(
+    pscId: string,
+    assignmentId: string,
+    dto: ShiftCheckInDto,
+    performedBy: string = 'guard@secureforce.ng',
+  ): Promise<ShiftAssignment> {
     const assignment = await this.findById(pscId, assignmentId);
+    const checkInTime = dto.checkInAt ? new Date(dto.checkInAt) : new Date();
+    const graceDeadline = new Date(
+      new Date(assignment.shiftStartTime).getTime() + 15 * 60 * 1000,
+    );
+
+    assignment.assignmentStatus =
+      checkInTime > graceDeadline
+        ? AssignmentStatus.LATE
+        : AssignmentStatus.CHECKED_IN;
+    assignment.checkInAt = checkInTime;
+    if (dto.notes) {
+      assignment.notes = assignment.notes
+        ? `${assignment.notes} | Check-in: ${dto.notes}`
+        : dto.notes;
+    }
+    assignment.modifiedBy = performedBy;
+    assignment.updatedAt = new Date();
+    this.assignments.set(assignmentId, assignment);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscRosterShift.update({
+          where: { id: assignmentId },
+          data: { shiftStatus: 'ONGOING' },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
+    return assignment;
+  }
+
+  async recordPatrolScan(
+    pscId: string,
+    assignmentId: string,
+    dto: RecordPatrolScanDto,
+    performedBy: string = 'guard@secureforce.ng',
+  ): Promise<ShiftAssignment> {
+    const assignment = await this.findById(pscId, assignmentId);
+    const scan: ShiftPatrolScan = {
+      id: `scan-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+      checkpointId: dto.checkpointId,
+      qrOrNfcCode: dto.qrOrNfcCode,
+      locationDescription: dto.locationDescription,
+      scannedAt: dto.scannedAt ? new Date(dto.scannedAt) : new Date(),
+    };
+
+    assignment.patrolScans = [...(assignment.patrolScans || []), scan];
+    assignment.modifiedBy = performedBy;
+    assignment.updatedAt = new Date();
+    this.assignments.set(assignmentId, assignment);
+    return assignment;
+  }
+
+  async checkOutShift(
+    pscId: string,
+    assignmentId: string,
+    dto: ShiftCheckOutDto,
+    performedBy: string = 'guard@secureforce.ng',
+  ): Promise<ShiftAssignment> {
+    const assignment = await this.findById(pscId, assignmentId);
+    assignment.assignmentStatus = AssignmentStatus.COMPLETED;
+    assignment.checkOutAt = dto.checkOutAt ? new Date(dto.checkOutAt) : new Date();
+    assignment.handoverNotes = dto.handoverNotes;
+    assignment.modifiedBy = performedBy;
+    assignment.updatedAt = new Date();
+    this.assignments.set(assignmentId, assignment);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscRosterShift.update({
+          where: { id: assignmentId },
+          data: { shiftStatus: 'COMPLETED' },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
+    return assignment;
+  }
+
+  async flagNoShow(
+    pscId: string,
+    assignmentId: string,
+    dto: FlagNoShowDto,
+    performedBy: string = 'supreme.guard@secureforce.ng',
+  ): Promise<ShiftAssignment> {
+    const assignment = await this.findById(pscId, assignmentId);
+    assignment.assignmentStatus = AssignmentStatus.NO_SHOW;
+    if (dto.reason) {
+      assignment.notes = assignment.notes
+        ? `${assignment.notes} | No-show: ${dto.reason}`
+        : `No-show: ${dto.reason}`;
+    }
+    assignment.modifiedBy = performedBy;
+    assignment.updatedAt = new Date();
+    this.assignments.set(assignmentId, assignment);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscRosterShift.update({
+          where: { id: assignmentId },
+          data: { shiftStatus: 'MISSED' },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
+    return assignment;
+  }
+
+  async markShiftReplaced(
+    pscId: string,
+    assignmentId: string,
+    replacementGuardName: string,
+    reason?: string,
+    dispatcher: string = 'supreme.guard@secureforce.ng',
+  ): Promise<ShiftAssignment> {
+    const original = await this.findById(pscId, assignmentId);
+    original.assignmentStatus = AssignmentStatus.REPLACED;
+    original.notes = original.notes
+      ? `${original.notes} | Replaced by ${replacementGuardName} (${reason || 'Emergency standby dispatch'})`
+      : `Replaced by ${replacementGuardName} (${reason || 'Emergency standby dispatch'})`;
+    original.modifiedBy = dispatcher;
+    original.updatedAt = new Date();
+    this.assignments.set(assignmentId, original);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscRosterShift.update({
+          where: { id: assignmentId },
+          data: {
+            shiftStatus: 'REPLACED',
+            replacementReason: reason || 'Emergency standby dispatch',
+          },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
+    return original;
+  }
+
+  async deleteAssignment(pscId: string, assignmentId: string): Promise<void> {
+    await this.findById(pscId, assignmentId);
     this.assignments.delete(assignmentId);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscRosterShift.update({
+          where: { id: assignmentId },
+          data: { shiftStatus: 'CANCELLED' },
+        });
+      } catch {
+        // Fallback
+      }
+    }
   }
 }

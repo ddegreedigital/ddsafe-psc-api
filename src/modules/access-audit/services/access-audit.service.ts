@@ -66,10 +66,54 @@ export class AccessAuditService {
     estateId: string,
     accessResult?: AccessResult,
   ): Promise<AccessAuditLogEntry[]> {
-    let list = this.logEntries.filter((l) => l.estateId === estateId);
-    if (accessResult) {
-      list = list.filter((l) => l.accessResult === accessResult);
+    const mergedMap = new Map<string, AccessAuditLogEntry>();
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        const dbLogs = await this.prisma.pscAccessAuditLog.findMany({
+          where: {
+            estateId,
+            ...(accessResult ? { accessResult } : {}),
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        for (const db of dbLogs) {
+          const rawResource = db.resourceRequested || '';
+          const spaceIdx = rawResource.indexOf(' ');
+          const action =
+            spaceIdx > 0 ? rawResource.slice(0, spaceIdx) : 'ACCESS';
+          const resource =
+            spaceIdx > 0 ? rawResource.slice(spaceIdx + 1) : rawResource;
+
+          mergedMap.set(db.id, {
+            id: db.id,
+            pscId: db.pscId,
+            estateId: db.estateId,
+            grantId: db.grantId || undefined,
+            authenticatedUser: db.performedBy || 'unknown',
+            resource,
+            action,
+            accessResult: db.accessResult as AccessResult,
+            reason: db.denialReason || undefined,
+            timestamp: db.createdAt,
+          });
+        }
+      } catch {
+        // Fallback to in-memory entries
+      }
     }
-    return list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+
+    for (const entry of this.logEntries) {
+      if (entry.estateId !== estateId) continue;
+      if (accessResult && entry.accessResult !== accessResult) continue;
+      if (!mergedMap.has(entry.id)) {
+        mergedMap.set(entry.id, entry);
+      }
+    }
+
+    return Array.from(mergedMap.values()).sort(
+      (a, b) =>
+        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
+    );
   }
 }

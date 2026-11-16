@@ -34,3 +34,9 @@ export class RevokeGrantDto {
   @IsString()
   reason?: string;
 }
+
+export class ExtendGrantDto {
+  @ApiProperty({ example: '2029-10-27T00:00:00.000Z', description: 'New grant expiration timestamp' })
+  @IsDateString()
+  newExpiresAt: string;
+}

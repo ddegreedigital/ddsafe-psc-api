@@ -1,0 +1,1042 @@
+# DDSafe PSC Multi-Site Platform — Frontend Developer Integration Guide
+
+> **Target Audience:** Frontend Engineers (React, Next.js, Vue, Mobile React Native / Flutter)  
+> **API Version:** `1.0.0` | **Backend Framework:** NestJS / TypeScript  
+> **Base URL (Local):** `http://localhost:5000/api/v1`  
+> **Interactive Swagger UI:** [http://localhost:5000/api/docs](http://localhost:5000/api/docs)  
+> **OpenAPI JSON Spec:** [http://localhost:5000/api/docs-json](http://localhost:5000/api/docs-json) or `./openapi.json`
+
+---
+
+## Table of Contents
+1. [Architecture & Mental Model](#1-architecture--mental-model)
+2. [Quick Start & Staging Test Credentials](#2-quick-start--staging-test-credentials)
+3. [Global API Conventions & Envelopes](#3-global-api-conventions--envelopes)
+4. [Authentication, User Roles & Tenant Isolation](#4-authentication-user-roles--tenant-isolation)
+5. [Complete Screen-by-Screen Integration Guide](#5-complete-screen-by-screen-integration-guide)
+   - [Phase 1: PSC Registration, CAC Verification & Activation (Steps 1–3)](#phase-1-psc-registration-cac-verification--activation-steps-13)
+   - [Phase 2: Authentication & Team Management](#phase-2-authentication--team-management)
+   - [Phase 3: Guard Workforce Pool & Compliance (Step 4)](#phase-3-guard-workforce-pool--compliance-step-4)
+   - [Phase 4: Service Catalog, Contracts & Sites (Steps 5–6)](#phase-4-service-catalog-contracts--sites-steps-56)
+   - [Phase 5: Estate Admin Access Grant & Revocation (Steps 7 & 18)](#phase-5-estate-admin-access-grant--revocation-steps-7--18)
+   - [Phase 6: Authorized Client Portfolio & Master Roster (Steps 8–9)](#phase-6-authorized-client-portfolio--master-roster-steps-89)
+   - [Phase 7: Live Cross-Estate Operations, SOS & Standby Pool (Steps 11–13)](#phase-7-live-cross-estate-operations-sos--standby-pool-steps-1113)
+   - [Phase 7b: Estate Access Requests, Site Details Sync & Supreme Guard SOS Backup Inbox](#phase-7b-estate-access-requests-site-details-sync--supreme-guard-sos-backup-inbox)
+   - [Phase 8: Site Audits, Client Reports & Billing Invoices (Steps 14–16)](#phase-8-site-audits-client-reports--billing-invoices-steps-1416)
+   - [Phase 9: D-Degree Platform Admin Console](#phase-9-d-degree-platform-admin-console)
+6. [Ready-to-Use Frontend API Client (TypeScript + Axios)](#6-ready-to-use-frontend-api-client-typescript--axios)
+7. [Paystack Payment Gateway Integration (Web / Mobile)](#7-paystack-payment-gateway-integration-web--mobile)
+8. [Critical Business Rules & Common Pitfalls](#8-critical-business-rules--common-pitfalls)
+
+---
+
+## 1. Architecture & Mental Model
+
+The DDSafe ecosystem consists of three key architectural tiers:
+
+1. **DDSafe Hub (System of Record for Estates):**  
+   Manages individual estate residents, gates, access codes, and day-to-day estate security operations.
+2. **DDSafe PSC Platform (This Backend):**  
+   Dedicated multi-site SaaS platform that allows Private Security Companies (PSCs) managing **3 or more qualifying estates** to manage cross-estate contracts, guard workforce, rosters, shifts, live cross-estate ops, incidents, audits, and consolidated billing.
+3. **DDSafe Identity Service (Central Auth & JWKS):**  
+   Central OAuth2/OpenID-style provider issuing RS256 JWT tokens. The PSC backend acts as a secure reverse-proxy and local fallback provider for all `/api/v1/auth/*` requests with audience `product: "psc"`.
+
+```
+┌───────────────────────────────────────────────────────────┐
+│              DDSafe Frontend Web / Mobile App             │
+└──────────────┬────────────────────────────┬───────────────┘
+               │ (Bearer JWT Token)         │ (Paystack Inline Checkout)
+               ▼                            ▼
+┌──────────────────────────────┐     ┌──────────────────────┐
+│  DDSafe PSC Backend (NestJS) │     │ Paystack Payment API │
+│  http://localhost:5000/api/v1│     └──────────────────────┘
+└──────────────┬───────────────┘
+               ├────────────────────────────┬────────────────────────┐
+               ▼                            ▼                        ▼
+┌──────────────────────────────┐ ┌──────────────────────┐ ┌────────────────────┐
+│ DDSafe Identity Service      │ │ QoreID CAC Registry  │ │ Shared PostgreSQL  │
+│ (JWKS / RS256 Verification)  │ │ (Automated CAC Check)│ │ (Multi-Tenant DB)  │
+└──────────────────────────────┘ └──────────────────────┘ └────────────────────┘
+```
+
+---
+
+## 2. Quick Start & Staging Test Credentials
+
+### Start the Backend Locally
+```bash
+npm.cmd run start:dev
+```
+* **Base URL:** `http://localhost:5000/api/v1`
+* **Swagger UI:** `http://localhost:5000/api/docs`
+
+### Pre-Seeded Staging Accounts
+Run `npm.cmd run seed` to populate the database with ready-to-test seed records:
+
+| Role | Email | Password | Context |
+|---|---|---|---|
+| **PSC Super-Admin** | `admin@secureforce.ng` | `SecureP@ssw0rd2026` | Full PSC Company management (`psc-secureforce-001`) |
+| **Supreme Guard** | `supreme.guard@secureforce.ng` | `SecureP@ssw0rd2026` | Cross-estate operations, rosters, SOS, standby pool |
+| **Platform Admin** | `platform.admin@ddsafe.ng` | *(Set via env)* | D-Degree internal compliance & verification overrides |
+
+### Pre-Seeded Resource IDs for Testing
+* **PSC Company ID:** `psc-secureforce-001` (SecureForce Security Services Ltd)
+* **Client Estate ID:** `estate-oderasafe` (OderaSafe Estate)
+* **Contract ID:** `contract-oderasafe-001` (CNT-ODERA-2026-001)
+* **Site ID:** `site-oderasafe-001`
+* **Guard ID:** `guard-seed-001`
+* **Invoice ID:** `inv-001`
+
+---
+
+## 3. Global API Conventions & Envelopes
+
+### Standard Headers
+Every authenticated request from the frontend **MUST** include:
+```http
+Authorization: Bearer <access_token>
+Content-Type: application/json
+```
+
+### Standard Success Response Format (`ApiResponseDto<T>`)
+Every successful HTTP response (`200`, `201`) returns a consistent envelope:
+```json
+{
+  "success": true,
+  "message": "Authorized client portfolio loaded successfully",
+  "data": { ... },
+  "meta": {
+    "count": 10,
+    "page": 1,
+    "limit": 20
+  }
+}
+```
+* Always inspect `response.data.data` in your Axios / Fetch caller to access the primary payload.
+* `message` is a human-readable confirmation suitable for toast notifications.
+
+### Standard Error Response Format
+All errors (`400`, `401`, `403`, `404`, `409`, `422`, `500`) are handled globally by `AllExceptionsFilter`:
+```json
+{
+  "statusCode": 400,
+  "code": "BAD_REQUEST",
+  "message": "Validation failed",
+  "details": [
+    "adminPassword must be longer than or equal to 12 characters",
+    "businessEmail must be an email"
+  ],
+  "timestamp": "2026-11-12T10:15:30.000Z",
+  "path": "/api/v1/psc/register"
+}
+```
+* **Frontend Tip:** When `details` is present as an array, map over it to display field-level validation errors in forms.
+
+---
+
+## 4. Authentication, User Roles & Tenant Isolation
+
+### User Roles Matrix
+| Role Enum | Description | Key Visible Screens |
+|---|---|---|
+| `PSC_SUPER_ADMIN` | Managing Director / Owner of PSC | Company Settings, Contracts, Billing, Team, Workforce, Service Catalog |
+| `SUPREME_GUARD` | Operations Commander across all authorized estates | Cross-Estate Ops, Master Roster, Incidents/SOS, Standby Pool, Site Audits |
+| `PSC_ADMIN` | PSC Operations / HR Admin | Workforce Management, Roster Management |
+| `PSC_BILLING_ADMIN` | PSC Accountant / Finance Officer | Invoices, Payments, Subscription |
+| `ESTATE_ADMIN` | Estate Admin (Client) | PSC Access Management, Grant Revocation, Estate Audit Trail |
+| `D_DEGREE_INTERNAL_ADMIN` | D-Degree Platform Compliance Admin | CAC Verification Overrides, PSC Company Suspensions |
+
+### Strict Multi-Tenant Isolation
+* When logged in as a **PSC User** (`PSC_SUPER_ADMIN`, `SUPREME_GUARD`, `PSC_ADMIN`), your `pscId` is securely bound to your JWT token.
+* **DO NOT** attempt to pass a different `pscId` in query strings or request bodies. Doing so triggers a `403 Forbidden` (`Cross-tenant access denied`).
+* If you omit `pscId`, the backend automatically resolves it from your token.
+
+### Strict Prohibited Data Blacklist
+The backend strictly forbids PSC users from accessing resident personal or financial data. Any request touching:
+* `/wallet` (resident wallets)
+* `/levies` (estate levies)
+* `/community/*` (social hub)
+* `/kyc` (full resident KYC records)  
+...will immediately throw **`403 Forbidden`** and record a high-severity security audit log in the estate's audit trail.
+
+---
+
+## 5. Complete Screen-by-Screen Integration Guide
+
+---
+
+### Phase 1: PSC Registration, CAC Verification & Activation (Steps 1–3)
+
+#### 1. Register PSC Company (Step 1)
+* **Screen:** `Register Company`
+* **Endpoint:** `POST /api/v1/psc/register`
+* **Access:** Public (No token required)
+
+**Request Body:**
+```json
+{
+  "legalCompanyName": "SecureForce Security Services Ltd",
+  "tradingName": "SecureForce PSC",
+  "companyRegistrationNumber": "RC-1234567",
+  "nscdcLicenceNumber": "NSCDC/SEC/2024/9981",
+  "businessEmail": "contact@secureforce.ng",
+  "businessPhone": "+2348012345678",
+  "country": "Nigeria",
+  "state": "Lagos",
+  "city": "Ikeja",
+  "businessAddress": "Plot 14, Commercial Avenue, Ikeja",
+  "companyColor": "#1A365D",
+  "logoUrl": "https://cdn.ddsafe.ng/logos/secureforce.png",
+  "adminFullName": "Adeyemi Balogun",
+  "adminJobTitle": "Managing Director",
+  "adminEmail": "admin@secureforce.ng",
+  "adminPhone": "+2348012345678",
+  "adminPassword": "SecureP@ssw0rd2026",
+  "termsAccepted": true,
+  "privacyPolicyAccepted": true
+}
+```
+* **Initial Status Returned:** `PENDING_VERIFICATION`
+* **Next Action:** Immediately prompts the user to verify CAC registration via QoreID.
+
+---
+
+#### 2. Verify CAC Registration via QoreID (Step 2)
+* **Screen:** `Company Verification Modal`
+* **Endpoint:** `POST /api/v1/psc/:id/verify-cac`
+* **Check Status:** `GET /api/v1/psc/:id/verification`
+
+**Request Body (Optional override):**
+```json
+{
+  "regNumber": "RC-1234567",
+  "tier": "basic"
+}
+```
+
+**Response Payload:**
+```json
+{
+  "success": true,
+  "data": {
+    "cacVerification": {
+      "provider": "QoreId",
+      "reference": "QORE-CAC-1731316956000-A1B2C3D4",
+      "status": "VERIFIED",
+      "cacCheck": "verified",
+      "nameMatch": true,
+      "companyStatusActive": true
+    },
+    "company": {
+      "id": "psc-secureforce-001",
+      "verificationStatus": "VERIFIED"
+    }
+  }
+}
+```
+
+---
+
+#### 3. Check Multi-Site Eligibility (Step 2)
+* **Screen:** `Multi-Site Eligibility Banner`
+* **Endpoint:** `GET /api/v1/psc/:id/eligibility`
+
+**Response Payload:**
+```json
+{
+  "success": true,
+  "data": {
+    "id": "psc-secureforce-001",
+    "verificationStatus": "VERIFIED",
+    "activeEstateCount": 3,
+    "eligibleForMultiSite": true,
+    "eligibilityCheckedAt": "2026-11-12T10:10:00.000Z"
+  }
+}
+```
+
+> **Business Rule Alert:**  
+> * If `activeEstateCount < 3`: `eligibleForMultiSite` is `false`. Show a banner directing the PSC to use single-estate Super-Guard tools until they manage at least 3 qualifying estates.  
+> * If `eligibleForMultiSite` is `true`: Show the **Activate Multi-Site Platform** button.
+
+---
+
+#### 4. Product Activation & Paystack Subscription (Step 3)
+* **Screen:** `Product Activation / Checkout`
+* **Initialize Checkout:** `POST /api/v1/billing/subscription/initialize`
+* **Direct Activation (Local / Manual Ref):** `POST /api/v1/psc/:id/activate`
+
+**Request Body (`/billing/subscription/initialize`):**
+```json
+{
+  "pscId": "psc-secureforce-001",
+  "billingFrequency": "ANNUAL",
+  "email": "admin@secureforce.ng",
+  "callbackUrl": "https://psc.ddsafe.ng/onboarding/activation-success"
+}
+```
+
+**Response Payload:**
+```json
+{
+  "success": true,
+  "data": {
+    "authorizationUrl": "https://checkout.paystack.com/0123456789",
+    "accessCode": "0123456789",
+    "reference": "SUB-PSC-SECUREFORCE-001-ANNUAL-1731400000",
+    "amount": 1500000,
+    "currency": "NGN"
+  }
+}
+```
+* **Verify Payment & Complete Activation:**
+  `GET /api/v1/billing/subscription/verify/:reference`
+  Once verified, `isActivated` is set to `true` and the PSC workspace is unlocked.
+
+---
+
+### Phase 2: Authentication & Team Management
+
+#### 1. User Login
+* **Screen:** `Login Screen`
+* **Endpoint:** `POST /api/v1/auth/login`
+* **Access:** Public (Rate-limited to 5 attempts / min)
+
+**Request Body:**
+```json
+{
+  "email": "admin@secureforce.ng",
+  "password": "SecureP@ssw0rd2026",
+  "product": "psc"
+}
+```
+
+**Response Payload:**
+```json
+{
+  "success": true,
+  "data": {
+    "accessToken": "eyJhbGciOiJSUzI1NiIs...",
+    "refreshToken": "eyJhbGciOiJSUzI1NiIs...",
+    "tokenType": "Bearer",
+    "expiresIn": 86400,
+    "user": {
+      "id": "user-psc-admin-001",
+      "pscId": "psc-secureforce-001",
+      "email": "admin@secureforce.ng",
+      "fullName": "Adeyemi Balogun",
+      "role": "PSC_SUPER_ADMIN",
+      "jobTitle": "Managing Director",
+      "company": {
+        "id": "psc-secureforce-001",
+        "legalCompanyName": "SecureForce Security Services Ltd",
+        "verificationStatus": "VERIFIED",
+        "isActivated": true
+      }
+    }
+  }
+}
+```
+* Save `accessToken` and `refreshToken` in `localStorage` or secure cookie.
+
+#### 2. Fetch Current Profile & Tenant Context
+* **Endpoint:** `GET /api/v1/auth/me`
+* Call on initial app load to hydrate state (user, roles, company status).
+
+#### 3. Rotate Refresh Token
+* **Endpoint:** `POST /api/v1/auth/refresh`
+```json
+{ "refreshToken": "eyJhbGciOiJSUzI1NiIs..." }
+```
+
+#### 4. Invite PSC Team Member
+* **Screen:** `Team Settings -> Invite Member`
+* **Endpoint:** `POST /api/v1/auth/users` (Requires `PSC_SUPER_ADMIN`)
+```json
+{
+  "email": "supreme.guard@secureforce.ng",
+  "fullName": "Commander Musa Danjuma",
+  "phone": "+2348023456789",
+  "jobTitle": "Chief Operations Officer",
+  "role": "SUPREME_GUARD"
+}
+```
+
+---
+
+### Phase 3: Guard Workforce Pool & Compliance (Step 4)
+
+#### 1. List Guards & Deployment Eligibility
+* **Screen:** `Guard Workforce Pool`
+* **Endpoint:** `GET /api/v1/workforce/guards`
+* **Query Params:** `?page=1&limit=20&status=ACTIVE&search=Okafor`
+
+#### 2. Check Ineligible Guards (Licence Compliance Alert)
+* **Screen:** `Workforce -> Compliance Warnings`
+* **Endpoint:** `GET /api/v1/workforce/guards/ineligible`
+* Returns all guards who cannot be deployed due to:
+  - Expired NSCDC licence
+  - Unvetted background check
+  - Inactive / On-Leave employment status
+
+#### 3. Create Guard Profile (Super-Admin)
+* **Screen:** `Add New Guard Profile`
+* **Endpoint:** `POST /api/v1/workforce/guards`
+
+**Request Body:**
+```json
+{
+  "firstName": "Emeka",
+  "lastName": "Okafor",
+  "employeeReferenceNumber": "EMP-SF-0042",
+  "phone": "+2348022223333",
+  "email": "emeka.okafor@example.com",
+  "address": "Block 4, Flat 2, Low Cost Housing Estate, Agege, Lagos",
+  "employmentStatus": "ACTIVE",
+  "vettingStatus": "VETTED",
+  "guarantor": {
+    "fullName": "Alhaji Musa Bello",
+    "phone": "+2348033334444",
+    "email": "musa.bello@example.com",
+    "address": "12 Airport Road, Ikeja, Lagos",
+    "relationship": "Uncle / Community Leader"
+  },
+  "licence": {
+    "licenceNumber": "NSCDC/GRD/2023/45892",
+    "issuingAuthority": "Nigeria Security and Civil Defence Corps (NSCDC)",
+    "issueDate": "2023-01-15",
+    "expiryDate": "2027-01-14",
+    "documentUrl": "https://cdn.ddsafe.ng/licences/grd-45892.pdf"
+  },
+  "payroll": {
+    "basicSalary": 85000,
+    "allowances": 15000,
+    "bankName": "First Bank of Nigeria",
+    "accountNumber": "3098765432",
+    "accountName": "Emeka Sunday Okafor"
+  }
+}
+```
+
+#### 4. Guard Self-Onboarding
+* **Screen:** `Public Guard Onboarding Link`
+* **Endpoint:** `POST /api/v1/workforce/guards/self-onboard` (Public)
+* Uses `inviteToken` generated by admin.
+
+#### 5. Issue Equipment & Record Returns
+* **Issue Equipment:** `POST /api/v1/workforce/guards/:id/equipment`
+  ```json
+  {
+    "equipmentType": "BODY_CAM",
+    "serialNumber": "CAM-BC-9041",
+    "issuedCondition": "NEW",
+    "notes": "Issued with charger"
+  }
+  ```
+* **Return Equipment:** `PATCH /api/v1/workforce/guards/:id/equipment/:equipmentId`
+  ```json
+  {
+    "returnCondition": "GOOD",
+    "notes": "Returned in operational state"
+  }
+  ```
+
+#### 6. Record Training & Performance Scorecards
+* **Add Training:** `POST /api/v1/workforce/guards/:id/trainings`
+  ```json
+  {
+    "courseName": "Advanced Perimeter Surveillance & De-escalation",
+    "institution": "D-Degree Security Academy",
+    "completionDate": "2026-10-15",
+    "expiryDate": "2028-10-14"
+  }
+  ```
+* **Add Scorecard:** `POST /api/v1/workforce/guards/:id/scorecards`
+  ```json
+  {
+    "rating": 5,
+    "punctualityScore": 98.5,
+    "conductScore": 100,
+    "evaluatedPeriod": "2026-10",
+    "feedback": "Exceptional vigilance during night patrol"
+  }
+  ```
+
+---
+
+### Phase 4: Service Catalog, Contracts & Sites (Steps 5–6)
+
+#### 1. Service Catalog Management (Step 5, line 163)
+* **Screen:** `Service Catalog & Pricing`
+* **Create Category:** `POST /api/v1/services`
+* **List Categories:** `GET /api/v1/services`
+
+```json
+{
+  "name": "Standard Perimeter Guard (12hr Shift)",
+  "description": "Physical static guard for estate perimeters and internal beats",
+  "basePrice": 100000,
+  "unit": "PER_GUARD_PER_MONTH"
+}
+```
+
+---
+
+#### 2. Create Estate Security Contract (Step 5)
+* **Screen:** `Create Estate Contract`
+* **Endpoint:** `POST /api/v1/contracts`
+* **Get Details:** `GET /api/v1/contracts/:id`
+
+**Request Body:**
+```json
+{
+  "estateId": "estate-oderasafe",
+  "contractReference": "CNT-ODERA-2026-001",
+  "startDate": "2026-11-01T00:00:00.000Z",
+  "endDate": "2027-10-31T23:59:59.000Z",
+  "requiredGuardHeadcount": 20,
+  "shiftPatterns": ["DAY_12HR", "NIGHT_12HR"],
+  "securityPostRequirements": [
+    { "postName": "Main Gate Access Post", "headcount": 4 },
+    { "postName": "North Perimeter Gate", "headcount": 2 }
+  ],
+  "serviceLevelAgreements": {
+    "minAttendanceRatePercent": 98.0,
+    "incidentResponseTimeMinutes": 5,
+    "patrolCoveragePercent": 95.0,
+    "notes": "Immediate backup dispatch required if checkpoint scan delayed >15m"
+  },
+  "serviceCategoryIds": ["srv-001", "srv-002"],
+  "agreedFee": 2450000,
+  "currency": "NGN",
+  "billingMethod": "PER_DEPLOYED_GUARD",
+  "billingFrequency": "MONTHLY"
+}
+```
+
+> **Important:** Creating a contract **DOES NOT** grant the PSC access to estate data. The Estate Admin must explicitly grant access in Step 7.
+
+#### 3. Contract Renewal & Termination (Step 17)
+* **Renew:** `PATCH /api/v1/contracts/:id/renew`
+  ```json
+  { "newEndDate": "2028-10-31T23:59:59.000Z", "revisedAgreedFee": 2700000 }
+  ```
+* **Terminate:** `PATCH /api/v1/contracts/:id/terminate`
+  ```json
+  { "terminationReason": "Contract term concluded by mutual agreement" }
+  ```
+  *(Termination automatically revokes active estate access grants immediately).*
+
+---
+
+#### 4. Estate Site Onboarding (Step 6)
+* **Screen:** `Site Deployment Onboarding`
+* **Endpoint:** `POST /api/v1/sites`
+
+**Request Body:**
+```json
+{
+  "estateId": "estate-oderasafe",
+  "contractId": "contract-oderasafe-001",
+  "siteName": "OderaSafe Estate Main Campus",
+  "address": "1 Odera Close, Off Lekki-Epe Expressway, Lagos",
+  "securityPosts": [
+    {
+      "postName": "Main Gate Access & Visitor Screening",
+      "locationDescription": "North entrance near Boulevard intersection",
+      "requiredGuardsPerShift": 2,
+      "shiftPatterns": ["DAY_12HR", "NIGHT_12HR"]
+    }
+  ],
+  "patrolRequirements": {
+    "frequencyHours": 2,
+    "mandatoryCheckpoints": [
+      {
+        "name": "CP-01 - Water Reservoir Tower",
+        "qrOrNfcCode": "QR-RES-001",
+        "locationDescription": "Mounted on utility post adjacent to reservoir tank",
+        "gpsCoordinates": { "latitude": 6.5244, "longitude": 3.3792 }
+      }
+    ],
+    "notes": "Guards must scan each checkpoint in sequential order"
+  },
+  "incidentEscalation": {
+    "primaryContactName": "Chief Security Officer Aliu",
+    "primaryContactPhone": "+2348031112222",
+    "notifyEstateAdminImmediately": true,
+    "notes": "For Level 3 incidents, contact local DPO at Area F police station"
+  }
+}
+```
+
+---
+
+### Phase 5: Estate Admin Access Grant & Revocation (Steps 7 & 18)
+
+*These endpoints are typically invoked from the **Estate Admin Portal** (DDSafe Hub)*
+
+#### 1. Grant PSC Access to Estate (Step 7)
+* **Endpoint:** `POST /api/v1/estates/:estateId/grants`
+* **Access:** Requires `ESTATE_ADMIN` role
+
+```json
+{
+  "pscId": "psc-secureforce-001",
+  "contractId": "contract-oderasafe-001",
+  "scopes": ["GUARDS", "PATROL", "INCIDENTS", "SOS_LOCATION"],
+  "expiresAt": "2027-10-31T23:59:59.000Z"
+}
+```
+
+#### 2. Revoke Grant (Step 17)
+* **Endpoint:** `PATCH /api/v1/estates/:estateId/grants/:grantId/revoke`
+```json
+{ "reason": "Contract terminated or security audit violation" }
+```
+
+#### 3. Estate Access Audit Trail (Step 18)
+* **Endpoint:** `GET /api/v1/estates/:estateId/audit-trail?accessResult=ALLOWED`
+* Shows exact audit records: who accessed what resource, timestamp, and allowed/denied outcome.
+
+---
+
+### Phase 6: Authorized Client Portfolio & Master Roster (Steps 8–9)
+
+#### 1. View Client Portfolio (Step 8)
+* **Screen:** `Client Portfolio Dashboard`
+* **Endpoint:** `GET /api/v1/portfolio`
+* Returns only estates where an **ACTIVE, UNEXPIRED grant** is held. Estates with expired or revoked grants are excluded.
+
+#### 2. Allocate Guard to Shift (Step 9)
+* **Screen:** `Master Roster Scheduling Grid`
+* **Endpoint:** `POST /api/v1/roster/shifts`
+
+```json
+{
+  "estateId": "estate-oderasafe",
+  "siteId": "site-oderasafe-001",
+  "contractId": "contract-oderasafe-001",
+  "postId": "post-01",
+  "postName": "Main Gate Access Post",
+  "guardId": "guard-seed-001",
+  "shiftStartTime": "2026-11-15T06:00:00.000Z",
+  "shiftEndTime": "2026-11-15T18:00:00.000Z",
+  "notes": "Armed perimeter cover"
+}
+```
+
+> **Double-Booking Collision Detection (409 Conflict):**  
+> If the guard is already booked on an overlapping shift across ANY estate, the backend throws:
+> ```json
+> {
+>   "statusCode": 409,
+>   "message": "Guard is already scheduled for an overlapping shift on post Main Gate Access Post (06:00 - 18:00)"
+> }
+> ```
+> Catch `409` in your UI and show a collision conflict modal.
+
+#### 3. Publish Master Roster (Step 9)
+* **Screen:** `Publish Roster Button`
+* **Endpoint:** `POST /api/v1/roster/publish`
+```json
+{
+  "estateId": "estate-oderasafe",
+  "siteId": "site-oderasafe-001",
+  "startDate": "2026-11-15T00:00:00.000Z",
+  "endDate": "2026-11-21T23:59:59.000Z"
+}
+```
+
+---
+
+### Phase 7: Live Cross-Estate Operations, SOS & Standby Pool (Steps 11–13)
+
+#### 1. Cross-Estate Operations Live Feed (Step 11)
+* **Screen:** `Supreme Guard Live Operations Console`
+* **Endpoint:** `GET /api/v1/operations/cross-estate`
+* **Access:** Requires `SUPREME_GUARD` role
+* Returns real-time aggregate data across all authorized estates:
+  - Total active deployed guards
+  - Live attendance compliance %
+  - Patrol checkpoint completion %
+  - Active SOS alerts and open incidents
+  - Coverage gaps / unattended beats
+
+---
+
+#### 2. Report Incident & Emergency Guard SOS (Step 12)
+* **Report Incident:** `POST /api/v1/incidents`
+  ```json
+  {
+    "estateId": "estate-oderasafe",
+    "title": "Trespass attempt along North fence",
+    "description": "Suspicious male attempted climbing fence near Water Tower",
+    "severity": "HIGH",
+    "locationDescription": "North Perimeter, Sector 3",
+    "gpsCoordinates": { "latitude": 6.5244, "longitude": 3.3792 },
+    "evidencePhotos": ["https://cdn.ddsafe.ng/incidents/fence-cut.jpg"]
+  }
+  ```
+
+* **Trigger Emergency Guard SOS (Distress Button):** `POST /api/v1/incidents/sos`
+  ```json
+  {
+    "estateId": "estate-oderasafe",
+    "guardId": "guard-seed-001",
+    "locationDescription": "North Gate Post",
+    "gpsCoordinates": { "latitude": 6.5244, "longitude": 3.3792 },
+    "distressNotes": "Under active physical assault by intruders"
+  }
+  ```
+  *(Instantly sets severity to `CRITICAL`, notifies Supreme Guard console, and generates an emergency incident).*
+
+* **Acknowledge SOS:** `PATCH /api/v1/incidents/:id/acknowledge`
+* **Dispatch Backup Guard:** `POST /api/v1/incidents/:id/dispatch`
+  ```json
+  {
+    "backupGuardId": "guard-seed-002",
+    "dispatchNotes": "Motorized rapid response unit dispatched"
+  }
+  ```
+* **Resolve Incident:** `PATCH /api/v1/incidents/:id/resolve`
+  ```json
+  { "resolutionNotes": "Intruders apprehended and handed to local police" }
+  ```
+
+---
+
+#### 3. Standby Pool & Rapid Replacement (Step 13)
+* **Screen:** `Standby Pool / Gap Dispatch`
+* **Find Available Standby Guards:**  
+  `GET /api/v1/standby-pool?shiftStartTime=2026-11-15T06:00:00.000Z&shiftEndTime=2026-11-15T18:00:00.000Z`
+* **Rapid Replacement Dispatch:** `POST /api/v1/standby-pool/dispatch-replacement`
+  ```json
+  {
+    "uncoveredAssignmentId": "shift-assignment-102",
+    "replacementGuardId": "guard-standby-005",
+    "replacementNotes": "Dispatched to cover no-show at North Gate"
+  }
+  ```
+
+---
+
+### Phase 7b: Estate Access Requests, Site Details Sync & Supreme Guard SOS Backup Inbox
+
+> **Important Architecture Update:** Guards trigger SOS directly in the **Estate app / Estate API** (`POST /_dds8/v1/sos/guard` with optional `requestBackup: true`, or `POST /_dds8/v1/sos/:incidentId/request-backup` later). `POST /api/v1/incidents/sos` on the PSC backend is deprecated (`LEGACY_PSC_SOS_ENABLED=false`).
+
+#### 1. Submit Estate Access Request (`PSC_SUPER_ADMIN` / `PSC_ADMIN`)
+* **Screen:** `Estate Onboarding -> Request Access`
+* **Endpoint:** `POST /api/v1/psc/access-requests` (alias: `POST /api/v1/psc/sos/access-requests`)
+  ```json
+  {
+    "estateId": "estate-oderasafe",
+    "contractId": "contract-oderasafe-001",
+    "requestedScopes": ["sos_location", "incidents"],
+    "note": "Requesting SOS location and incident context for rapid backup dispatch."
+  }
+  ```
+* Request starts in `PENDING` status and does **not** grant SOS data access until the Estate Admin approves a grant containing `SOS_LOCATION`.
+* **List Requests:** `GET /api/v1/psc/access-requests?estateId=estate-oderasafe`
+* **List Active Grants (Read-Only):** `GET /api/v1/psc/access-grants?estateId=estate-oderasafe`
+
+#### 2. Sync Operational Site Details (`PSC_SUPER_ADMIN` / `PSC_ADMIN`)
+* **Endpoint:** `POST /api/v1/psc/site-details`
+  ```json
+  {
+    "siteId": "site-oderasafe-main"
+  }
+  ```
+* **List Synchronized Site Details:** `GET /api/v1/psc/site-details?estateId=estate-oderasafe`
+
+#### 3. Supreme Guard SOS Backup Inbox (`SUPREME_GUARD` only)
+* **Screen:** `Supreme Guard -> SOS Backup Inbox`
+* **Polling Guidance:** Poll `GET /api/v1/psc/sos/inbox` every **10–15 seconds** while the Operations Console is open.
+* **List Inbox:** `GET /api/v1/psc/sos/inbox?status=PENDING`
+* **Get Single Item:** `GET /api/v1/psc/sos/inbox/:itemId`
+  - Every read re-verifies the PSC company, Supreme Guard membership, and estate grant expiry/revocation.
+  - `location` is returned only when the grant includes `SOS_LOCATION`.
+  - `relatedIncident` is returned **only** when the grant also includes `INCIDENTS`.
+* **Acknowledge Request:** `POST /api/v1/psc/sos/inbox/:itemId/acknowledge`
+  ```json
+  {
+    "note": "Supreme Guard console acknowledged request; verifying nearest patrol unit."
+  }
+  ```
+* **Record Backup Dispatch / Coordination:** `POST /api/v1/psc/sos/inbox/:itemId/dispatch`
+  ```json
+  {
+    "backupGuardId": "guard-001",
+    "note": "Patrol team dispatched to North Gate (ETA 4 mins)"
+  }
+  ```
+  *(If `backupGuardId` is provided, the PSC backend enforces guard deployment eligibility before recording the dispatch).*
+
+---
+
+### Phase 8: Site Audits, Client Reports & Billing Invoices (Steps 14–16)
+
+#### 1. Site Audits & Corrective Actions (Step 14)
+* **Screen:** `Site Audits`
+* **Create Audit:** `POST /api/v1/audits`
+  ```json
+  {
+    "estateId": "estate-oderasafe",
+    "siteId": "site-oderasafe-001",
+    "auditPeriod": "2026-October",
+    "attendanceScorePercent": 98.5,
+    "patrolComplianceScorePercent": 95.0,
+    "findings": "Perimeter guards alert; minor fence gap identified at Sector 2",
+    "evidencePhotoUrls": ["https://cdn.ddsafe.ng/audits/gap.jpg"],
+    "outcome": "ACTION_REQUIRED",
+    "correctiveActions": [
+      {
+        "description": "Weld damaged chainlink section",
+        "assignedToName": "Supervisor Aliu",
+        "deadline": "2026-11-20T18:00:00.000Z"
+      }
+    ]
+  }
+  ```
+* **Update Corrective Action Item:** `PATCH /api/v1/audits/:id/actions/:actionId`
+  ```json
+  { "status": "RESOLVED", "resolutionNotes": "Fence section reinforced with razor wire" }
+  ```
+
+---
+
+#### 2. Estate Client Service Report (Step 15)
+* **Screen:** `Client Service Reports`
+* **Generate Report:** `POST /api/v1/reports/generate`
+  ```json
+  {
+    "estateId": "estate-oderasafe",
+    "reportingPeriod": "October 2026",
+    "startDate": "2026-10-01T00:00:00.000Z",
+    "endDate": "2026-10-31T23:59:59.000Z",
+    "executiveSummary": "Zero perimeter breaches; 98.5% attendance compliance achieved."
+  }
+  ```
+* **Publish to Client Portal:** `PATCH /api/v1/reports/:id/publish`
+  *(Makes the report visible to the Estate Admin in their DDSafe Hub dashboard).*
+
+---
+
+#### 3. Invoice Generation & Paystack Checkout (Step 16)
+* **Screen:** `Contracts & Billing -> Invoices`
+* **Generate Monthly Invoice:** `POST /api/v1/billing/invoices`
+  ```json
+  {
+    "estateId": "estate-oderasafe",
+    "contractId": "contract-oderasafe-001",
+    "billingPeriod": "2026-11",
+    "adjustmentAmount": 0,
+    "dueDate": "2026-11-25T23:59:59.000Z"
+  }
+  ```
+  *(Backend automatically applies 7.5% VAT and prevents duplicate invoices for the same cycle).*
+
+* **Initialize Paystack Checkout for Invoice:**  
+  `POST /api/v1/billing/invoices/:id/initialize-payment`
+  ```json
+  {
+    "email": "billing@oderasafe.ng",
+    "callbackUrl": "https://psc.ddsafe.ng/billing/receipt"
+  }
+  ```
+* **Verify Paystack Payment:**  
+  `GET /api/v1/billing/invoices/:id/verify-payment/:reference`
+* **Record Direct / Bank Transfer Payment:**  
+  `PATCH /api/v1/billing/invoices/:id/payment`
+  ```json
+  {
+    "amount": 2633750,
+    "paymentMethod": "BANK_TRANSFER",
+    "paymentReference": "TRX-FBN-20261115-9944",
+    "notes": "Paid in full via corporate treasury transfer"
+  }
+  ```
+
+---
+
+### Phase 9: D-Degree Platform Admin Console
+
+*Endpoints reserved for platform engineers with `D_DEGREE_INTERNAL_ADMIN` role:*
+* **Trigger QoreID CAC Verification:** `POST /api/v1/admin/psc/:id/verify-cac`
+* **Manual Verification Override:** `PATCH /api/v1/admin/psc/:id/verify-override`
+  ```json
+  { "status": "VERIFIED" }
+  ```
+* **Suspend / Unsuspend PSC:** `PATCH /api/v1/admin/psc/:id/suspend`
+  ```json
+  { "suspended": true }
+  ```
+
+---
+
+## 6. Ready-to-Use Frontend API Client (TypeScript + Axios)
+
+Save this file as `src/services/apiClient.ts` in your frontend project:
+
+```typescript
+import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
+
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1';
+
+export const apiClient = axios.create({
+  baseURL: API_BASE_URL,
+  headers: {
+    'Content-Type': 'application/json',
+  },
+  timeout: 20000,
+});
+
+// 1. Request Interceptor: Injects Bearer Token
+apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
+  if (typeof window !== 'undefined') {
+    const token = localStorage.getItem('ddsafe_access_token');
+    if (token && config.headers) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+  }
+  return config;
+});
+
+// 2. Response Interceptor: Silent Refresh on 401 Unauthorized
+let isRefreshing = false;
+let failedQueue: Array<{ resolve: (token: string) => void; reject: (err: any) => void }> = [];
+
+const processQueue = (error: any, token: string | null = null) => {
+  failedQueue.forEach((promise) => {
+    if (error) promise.reject(error);
+    else promise.resolve(token!);
+  });
+  failedQueue = [];
+};
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  async (error: AxiosError) => {
+    const originalRequest = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
+
+    if (error.response?.status === 401 && !originalRequest._retry) {
+      if (originalRequest.url?.includes('/auth/login') || originalRequest.url?.includes('/auth/refresh')) {
+        return Promise.reject(error);
+      }
+
+      if (isRefreshing) {
+        return new Promise((resolve, reject) => {
+          failedQueue.push({ resolve, reject });
+        }).then((token) => {
+          originalRequest.headers.Authorization = `Bearer ${token}`;
+          return apiClient(originalRequest);
+        });
+      }
+
+      originalRequest._retry = true;
+      isRefreshing = true;
+
+      const refreshToken = localStorage.getItem('ddsafe_refresh_token');
+      if (!refreshToken) {
+        isRefreshing = false;
+        if (typeof window !== 'undefined') window.location.href = '/login';
+        return Promise.reject(error);
+      }
+
+      try {
+        const { data } = await axios.post(`${API_BASE_URL}/auth/refresh`, { refreshToken });
+        const newAccessToken = data.data.accessToken;
+        const newRefreshToken = data.data.refreshToken;
+
+        localStorage.setItem('ddsafe_access_token', newAccessToken);
+        if (newRefreshToken) localStorage.setItem('ddsafe_refresh_token', newRefreshToken);
+
+        processQueue(null, newAccessToken);
+        originalRequest.headers.Authorization = `Bearer ${newAccessToken}`;
+        return apiClient(originalRequest);
+      } catch (refreshErr) {
+        processQueue(refreshErr, null);
+        localStorage.removeItem('ddsafe_access_token');
+        localStorage.removeItem('ddsafe_refresh_token');
+        if (typeof window !== 'undefined') window.location.href = '/login';
+        return Promise.reject(refreshErr);
+      } finally {
+        isRefreshing = false;
+      }
+    }
+
+    return Promise.reject(error);
+  }
+);
+```
+
+---
+
+## 7. Paystack Payment Gateway Integration (Web / Mobile)
+
+### Option A: Paystack Inline Popup (Recommended for Web)
+Install the official Paystack inline package:
+```bash
+npm install @paystack/inline-js
+```
+
+In your React/Next.js checkout component:
+```typescript
+import PaystackPop from '@paystack/inline-js';
+import { apiClient } from '@/services/apiClient';
+
+export async function handlePaystackCheckout(invoiceId: string, email: string) {
+  // 1. Initialize with your backend
+  const { data } = await apiClient.post(`/billing/invoices/${invoiceId}/initialize-payment`, {
+    email,
+  });
+
+  const { accessCode, reference } = data.data;
+
+  // 2. Open Paystack Inline Modal
+  const paystack = new PaystackPop();
+  paystack.resumeTransaction(accessCode, {
+    onSuccess: async (transaction: any) => {
+      // 3. Verify on your backend
+      const verifyRes = await apiClient.get(
+        `/billing/invoices/${invoiceId}/verify-payment/${reference}`
+      );
+      if (verifyRes.data.data.status === 'success') {
+        alert('Payment confirmed successfully!');
+        window.location.reload();
+      }
+    },
+    onCancel: () => {
+      console.log('Customer cancelled payment popup');
+    },
+  });
+}
+```
+
+### Option B: Direct Redirect Flow (Mobile / External Tab)
+If you prefer redirecting to the hosted Paystack checkout page:
+1. Call `/billing/invoices/:id/initialize-payment` with `callbackUrl`.
+2. Redirect user: `window.location.href = data.data.authorizationUrl`.
+3. In your `callbackUrl` page, grab `?reference=...` from the query string and call `GET /billing/invoices/:id/verify-payment/:reference`.
+
+---
+
+## 8. Critical Business Rules & Common Pitfalls
+
+| # | Rule / Gotcha | Correct Behavior | Error if Violated |
+|---|---|---|---|
+| **1** | **3-Estate Multi-Site Rule** | PSC must have at least 3 qualifying estate associations to activate multi-site features. | `400 Bad Request` or `eligibleForMultiSite: false` |
+| **2** | **Contract ≠ Operational Access** | Creating a contract does NOT grant data access. The Estate Admin must explicitly issue an access grant (`/estates/:id/grants`). | `403 Forbidden` (`No active access grant found`) |
+| **3** | **Blacklisted Resources** | PSCs are permanently forbidden from reading `/wallet`, `/levies`, `/community/*`, or `/kyc`. | `403 Forbidden` + high-severity audit logged |
+| **4** | **Double-Booking Collisions** | A guard cannot be assigned to two overlapping shifts on any estate. | `409 Conflict` |
+| **5** | **Tenant Parameter Tampering** | Do not specify `pscId` of another company in query/body. The backend matches against your JWT. | `403 Forbidden` (`Cross-tenant access denied`) |
+| **6** | **Expired / Unvetted Guards** | Guards with expired NSCDC licences or unvetted status cannot be assigned to shifts. | `GET /workforce/guards/ineligible` returns them |
+| **7** | **Instant Revocation on Termination** | When a contract is terminated (`PATCH /contracts/:id/terminate`), all estate grants are immediately revoked. | Operational routes for that estate return `403` |
+
+---
+
+## 9. Need Help or Found an Issue?
+
+* **API Documentation:** [http://localhost:5000/api/docs](http://localhost:5000/api/docs)
+* **OpenAPI Raw Spec:** `./openapi.json`
+* **Backend Team Contact:** DDSafe Engineering Team (`engineering@ddsafe.ng`)
+

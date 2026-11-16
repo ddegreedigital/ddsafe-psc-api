@@ -31,6 +31,12 @@ export interface Contract {
   contractStatus: ContractStatus;
   terminationReason?: string;
   terminatedAt?: Date;
+  handoverSummary?: {
+    openIncidentsHandedOver: number;
+    openCorrectiveActionsHandedOver: number;
+    grantRevoked: boolean;
+    handedOverAt: Date;
+  };
   renewalHistory: Array<{ previousEndDate: Date; renewedAt: Date; renewedBy: string }>;
   createdAt: Date;
   updatedAt: Date;

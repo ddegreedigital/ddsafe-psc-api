@@ -102,10 +102,11 @@ export class CreateContractDto {
   @IsString({ each: true })
   serviceCategoryIds: string[];
 
-  @ApiProperty({ example: 2450000, description: 'Agreed fee per billing cycle in NGN' })
+  @ApiPropertyOptional({ example: 2450000, description: 'Agreed fee per billing cycle in NGN (auto-calculated from service categories if omitted)' })
+  @IsOptional()
   @IsNumber()
   @IsPositive()
-  agreedFee: number;
+  agreedFee?: number;
 
   @ApiPropertyOptional({ example: 'NGN', default: 'NGN' })
   @IsOptional()

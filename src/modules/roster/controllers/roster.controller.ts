@@ -8,11 +8,23 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  CurrentUser,
+  CurrentUserPayload,
+} from '../../../common/decorators/current-user.decorator';
+import { Roles } from '../../../common/decorators/roles.decorator';
+import { RequireScope } from '../../../common/decorators/scope.decorator';
+import { UserRole } from '../../../common/enums/role.enum';
+import { GrantScope } from '../../../common/enums/scope.enum';
 import { RosterService } from '../services/roster.service';
 import {
   CreateShiftAssignmentDto,
+  FlagNoShowDto,
   PublishRosterDto,
   QueryRosterDto,
+  RecordPatrolScanDto,
+  ShiftCheckInDto,
+  ShiftCheckOutDto,
 } from '../dto/create-shift-assignment.dto';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
 
@@ -23,6 +35,13 @@ export class RosterController {
   constructor(private readonly rosterService: RosterService) {}
 
   @Post('shifts')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @RequireScope(GrantScope.GUARDS)
   @ApiOperation({
     summary: 'Allocate Guard to Shift (Step 9)',
     description:
@@ -40,6 +59,13 @@ export class RosterController {
   }
 
   @Post('publish')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @RequireScope(GrantScope.GUARDS)
   @ApiOperation({
     summary: 'Publish Master Roster (Step 9)',
     description:
@@ -54,6 +80,14 @@ export class RosterController {
   }
 
   @Get('shifts')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.SUPER_GUARD,
+    UserRole.GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'List Shift Assignments',
     description: 'Retrieves scheduled shift assignments filtered by estate, guard, or date range.',
@@ -67,6 +101,14 @@ export class RosterController {
   }
 
   @Get('shifts/:id')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.SUPER_GUARD,
+    UserRole.GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({ summary: 'Get Shift Assignment Details' })
   async getAssignment(
     @Query('pscId') pscId: string = 'psc-secureforce-001',
@@ -76,7 +118,124 @@ export class RosterController {
     return new ApiResponseDto(assignment, 'Shift assignment details fetched');
   }
 
+  @Post('shifts/:id/check-in')
+  @Roles(
+    UserRole.GUARD,
+    UserRole.SUPER_GUARD,
+    UserRole.SUPREME_GUARD,
+    UserRole.PSC_ADMIN,
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Record Guard Shift Check-In (Step 10)',
+    description: 'Records guard arrival/check-in for an assigned shift and flags late arrival if >15 mins past shift start.',
+  })
+  async checkInShift(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') assignmentId: string,
+    @Body() dto: ShiftCheckInDto,
+  ) {
+    const assignment = await this.rosterService.checkInShift(
+      pscId,
+      assignmentId,
+      dto,
+      user?.email,
+    );
+    return new ApiResponseDto(assignment, 'Guard check-in recorded');
+  }
+
+  @Post('shifts/:id/patrol-scan')
+  @Roles(
+    UserRole.GUARD,
+    UserRole.SUPER_GUARD,
+    UserRole.SUPREME_GUARD,
+    UserRole.PSC_ADMIN,
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Record Patrol Checkpoint Scan (Step 10)',
+    description: 'Logs QR/NFC patrol checkpoint scan against an active guard shift.',
+  })
+  async recordPatrolScan(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') assignmentId: string,
+    @Body() dto: RecordPatrolScanDto,
+  ) {
+    const assignment = await this.rosterService.recordPatrolScan(
+      pscId,
+      assignmentId,
+      dto,
+      user?.email,
+    );
+    return new ApiResponseDto(assignment, 'Patrol checkpoint scan recorded');
+  }
+
+  @Post('shifts/:id/check-out')
+  @Roles(
+    UserRole.GUARD,
+    UserRole.SUPER_GUARD,
+    UserRole.SUPREME_GUARD,
+    UserRole.PSC_ADMIN,
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Record Guard Shift Check-Out & Handover (Step 10)',
+    description: 'Marks an assigned shift as COMPLETED with optional handover notes.',
+  })
+  async checkOutShift(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') assignmentId: string,
+    @Body() dto: ShiftCheckOutDto,
+  ) {
+    const assignment = await this.rosterService.checkOutShift(
+      pscId,
+      assignmentId,
+      dto,
+      user?.email,
+    );
+    return new ApiResponseDto(assignment, 'Guard check-out and handover recorded');
+  }
+
+  @Post('shifts/:id/flag-no-show')
+  @Roles(
+    UserRole.SUPER_GUARD,
+    UserRole.SUPREME_GUARD,
+    UserRole.PSC_ADMIN,
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Flag Shift No-Show / Coverage Gap (Step 10 & 13)',
+    description: 'Flags an uncovered shift as NO_SHOW so Supreme Guard can dispatch a standby replacement.',
+  })
+  async flagNoShow(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') assignmentId: string,
+    @Body() dto: FlagNoShowDto,
+  ) {
+    const assignment = await this.rosterService.flagNoShow(
+      pscId,
+      assignmentId,
+      dto,
+      user?.email,
+    );
+    return new ApiResponseDto(assignment, 'Shift flagged as NO_SHOW');
+  }
+
   @Delete('shifts/:id')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({ summary: 'Cancel Shift Assignment' })
   async deleteAssignment(
     @Query('pscId') pscId: string = 'psc-secureforce-001',

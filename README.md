@@ -33,15 +33,14 @@ npm run start:prod
 
 ## 📚 API Documentation for Frontend Developers
 
-The backend provides automated OpenAPI 3.0 documentation with interactive Swagger UI and static JSON export:
-
+* 📖 **Comprehensive Step-by-Step Integration Guide:** [FRONTEND_INTEGRATION_GUIDE.md](FRONTEND_INTEGRATION_GUIDE.md) *(Includes exact payloads, screen workflows, TypeScript Axios client, and Paystack integration)*
 * **Interactive Swagger UI:** [http://localhost:5000/api/docs](http://localhost:5000/api/docs)
 * **Raw OpenAPI JSON Spec:** [http://localhost:5000/api/docs-json](http://localhost:5000/api/docs-json)
 
 ### Static OpenAPI Export for FE Client Generation
 To generate/update the local `openapi.json` file for frontend type generators (e.g. `openapi-typescript` or `orval`):
 ```bash
-npm run docs:export
+npm.cmd run docs:export
 ```
 This generates `openapi.json` in the project root.
 
@@ -97,7 +96,9 @@ src/
     ├── portfolio/                 # Step 8: Authorized client portfolio
     ├── roster/                    # Step 9: Shift scheduling & double-booking prevention
     ├── operations/                # Step 11: Supreme Guard cross-estate live operations
-    ├── incidents/                 # Step 12: Emergency SOS button, incident reporting & dispatch
+    ├── incidents/                 # Step 12: Internal incident reporting & dispatch (legacy Guard SOS deprecated)
+    ├── psc-integration/           # Server-to-server Estate API client & sync outbox (company, members, sites)
+    ├── psc-sos/                   # Estate access requests, site-details sync, and Supreme Guard SOS backup inbox
     ├── standby-pool/              # Step 13: Eligible unassigned guards & rapid replacement
     ├── audits/                    # Step 14: Quality audits, inspections & corrective actions
     ├── reports/                   # Step 15: Client service reports with strict isolation
@@ -146,11 +147,13 @@ Runs the end-to-end acceptance suite in `test/acceptance-flow.e2e-spec.ts` cover
 
 ## 🤝 Handover for Frontend Developers
 
+0. **Read the Full Integration Manual:** Open [FRONTEND_INTEGRATION_GUIDE.md](FRONTEND_INTEGRATION_GUIDE.md) for end-to-end screen workflows, TypeScript code snippets, and error handling.
 1. **Start the API:** Run `npm.cmd run start:dev` (runs on `http://localhost:5000/api/v1`).
 2. **Explore Swagger UI:** Open [http://localhost:5000/api/docs](http://localhost:5000/api/docs).
 3. **Generate Frontend Types:** Import `./openapi.json` into your frontend code generation tool (e.g. `openapi-typescript` or `orval`).
-4. **Seed Test Accounts:**
-   - Active Verified PSC ID: `psc-secureforce-001`
+4. **Seed Test Accounts:** Run `npm.cmd run seed`
+   - Active Verified PSC ID: `psc-secureforce-001` (Email: `admin@secureforce.ng` / `SecureP@ssw0rd2026`)
+   - Supreme Guard: `supreme.guard@secureforce.ng` / `SecureP@ssw0rd2026`
    - Active Estate ID: `estate-oderasafe`
    - Seeded Contract ID: `contract-oderasafe-001`
    - Seeded Guard ID: `guard-seed-001`

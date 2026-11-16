@@ -1,9 +1,12 @@
 import { createParamDecorator, ExecutionContext } from '@nestjs/common';
 import { UserRole } from '../enums/role.enum';
 
+export type PrincipalType = 'PSC_USER' | 'ESTATE_ADMIN' | 'PLATFORM_ADMIN';
+
 export interface CurrentUserPayload {
   id: string;
   email: string;
+  principalType: PrincipalType;
   pscId?: string;
   estateId?: string;
   roles: UserRole[];

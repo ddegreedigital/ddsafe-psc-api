@@ -93,6 +93,23 @@ export class IncidentEscalationDto {
   notes?: string;
 }
 
+export class EstateSubscriptionCapabilitiesDto {
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  patrol?: boolean;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  incidents?: boolean;
+
+  @ApiPropertyOptional({ example: true })
+  @IsOptional()
+  @IsBoolean()
+  sos?: boolean;
+}
+
 export class CreateSiteDto {
   @ApiProperty({ example: 'estate-oderasafe' })
   @IsString()
@@ -129,4 +146,10 @@ export class CreateSiteDto {
   @ValidateNested()
   @Type(() => IncidentEscalationDto)
   incidentEscalation: IncidentEscalationDto;
+
+  @ApiPropertyOptional({ type: EstateSubscriptionCapabilitiesDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => EstateSubscriptionCapabilitiesDto)
+  estateSubscriptionCapabilities?: EstateSubscriptionCapabilitiesDto;
 }

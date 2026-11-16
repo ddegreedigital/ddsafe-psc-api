@@ -184,7 +184,95 @@ export class WorkforceService {
     };
   }
 
+  private toPrismaEmploymentStatus(
+    status: EmploymentStatus,
+  ): 'ACTIVE' | 'ON_LEAVE' | 'SUSPENDED' | 'TERMINATED' {
+    switch (status) {
+      case EmploymentStatus.ACTIVE:
+        return 'ACTIVE';
+      case EmploymentStatus.SUSPENDED:
+        return 'SUSPENDED';
+      case EmploymentStatus.TERMINATED:
+        return 'TERMINATED';
+      default:
+        return 'ON_LEAVE';
+    }
+  }
+
+  private mapFromDb(dbGuard: any): GuardProfile {
+    const cached = this.guards.get(dbGuard.id);
+    const employmentStatus =
+      cached?.employmentStatus ||
+      (dbGuard.employmentStatus as EmploymentStatus) ||
+      EmploymentStatus.ACTIVE;
+    const vettingStatus = cached?.vettingStatus || VettingStatus.VETTED;
+    const licenceExpiryDate = dbGuard.licenceExpiryDate || new Date();
+    const eligibility = this.evaluateDeploymentEligibility(
+      employmentStatus,
+      vettingStatus,
+      licenceExpiryDate,
+    );
+
+    return {
+      id: dbGuard.id,
+      pscId: dbGuard.pscId,
+      firstName: dbGuard.firstName,
+      lastName: dbGuard.lastName,
+      employeeReferenceNumber: dbGuard.employeeReferenceNumber,
+      phone: dbGuard.phone,
+      email: dbGuard.email || undefined,
+      address: dbGuard.address,
+      employmentStatus,
+      vettingStatus,
+      guarantor: {
+        fullName: dbGuard.guarantorName || 'Guarantor',
+        phone: dbGuard.guarantorPhone || '',
+        email: dbGuard.guarantorEmail || undefined,
+        address: dbGuard.guarantorAddress || '',
+        relationship: dbGuard.guarantorRelationship || '',
+      },
+      licence: {
+        licenceNumber: dbGuard.licenceNumber || '',
+        issuingAuthority: dbGuard.licenceIssuingAuthority || 'NSCDC',
+        issueDate: dbGuard.licenceIssueDate || new Date(),
+        expiryDate: licenceExpiryDate,
+      },
+      trainings: (dbGuard.trainingRecords as TrainingRecord[]) || cached?.trainings || [],
+      equipment: (dbGuard.equipmentIssued as EquipmentRecord[]) || cached?.equipment || [],
+      deploymentHistory: cached?.deploymentHistory || [],
+      scorecards:
+        (dbGuard.performanceScorecards as ScorecardRecord[]) || cached?.scorecards || [],
+      payroll: cached?.payroll,
+      isEligibleForDeployment: eligibility.isEligible,
+      ineligibilityReasons: eligibility.reasons,
+      createdAt: dbGuard.createdAt,
+      updatedAt: dbGuard.updatedAt,
+    };
+  }
+
   async createGuard(pscId: string, dto: CreateGuardDto): Promise<GuardProfile> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const duplicate = await this.prisma.pscGuard.findFirst({
+          where: {
+            pscId,
+            OR: [
+              { employeeReferenceNumber: dto.employeeReferenceNumber },
+              { phone: dto.phone },
+              ...(dto.email ? [{ email: dto.email.toLowerCase() }] : []),
+            ],
+          },
+        });
+        if (duplicate) {
+          throw new ConflictException(
+            'Guard with this employee reference, phone, or email already exists in this PSC',
+          );
+        }
+      } catch (err) {
+        if (err instanceof ConflictException) throw err;
+      }
+    }
+
     // 1. Prevent duplicate employee reference, phone, or email
     for (const g of this.guards.values()) {
       if (g.pscId === pscId) {
@@ -257,7 +345,7 @@ export class WorkforceService {
             phone: newGuard.phone,
             email: newGuard.email,
             address: newGuard.address,
-            employmentStatus: 'ACTIVE',
+            employmentStatus: this.toPrismaEmploymentStatus(employmentStatus),
             licenceNumber: newGuard.licence.licenceNumber,
             licenceIssuingAuthority: newGuard.licence.issuingAuthority,
             licenceIssueDate: newGuard.licence.issueDate,
@@ -341,7 +429,7 @@ export class WorkforceService {
             phone: newGuard.phone,
             email: newGuard.email,
             address: newGuard.address,
-            employmentStatus: 'ACTIVE',
+            employmentStatus: this.toPrismaEmploymentStatus(employmentStatus),
             licenceNumber: newGuard.licence.licenceNumber,
             licenceIssuingAuthority: newGuard.licence.issuingAuthority,
             licenceIssueDate: newGuard.licence.issueDate,
@@ -365,11 +453,46 @@ export class WorkforceService {
     return newGuard;
   }
 
+  private async loadGuardsForPsc(pscId: string): Promise<GuardProfile[]> {
+    const merged = new Map<string, GuardProfile>();
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        const dbGuards = await this.prisma.pscGuard.findMany({
+          where: { pscId },
+          orderBy: { createdAt: 'desc' },
+        });
+        for (const dbGuard of dbGuards) {
+          const mapped = this.mapFromDb(dbGuard);
+          merged.set(mapped.id, mapped);
+          this.guards.set(mapped.id, mapped);
+        }
+      } catch {
+        // Fallback to in-memory
+      }
+    }
+
+    for (const guard of this.guards.values()) {
+      if (guard.pscId === pscId && !merged.has(guard.id)) {
+        const eligibility = this.evaluateDeploymentEligibility(
+          guard.employmentStatus,
+          guard.vettingStatus,
+          guard.licence.expiryDate,
+        );
+        guard.isEligibleForDeployment = eligibility.isEligible;
+        guard.ineligibilityReasons = eligibility.reasons;
+        merged.set(guard.id, guard);
+      }
+    }
+
+    return Array.from(merged.values());
+  }
+
   async listGuards(
     pscId: string,
     query: Partial<QueryGuardDto> = {},
   ): Promise<{ guards: GuardProfile[]; total: number; page: number; limit: number }> {
-    let list = Array.from(this.guards.values()).filter((g) => g.pscId === pscId);
+    let list = await this.loadGuardsForPsc(pscId);
 
     // Filter by employment status
     if (query.employmentStatus) {
@@ -419,39 +542,7 @@ export class WorkforceService {
           where: { id: guardId, pscId },
         });
         if (dbGuard) {
-          const mapped: GuardProfile = {
-            id: dbGuard.id,
-            pscId: dbGuard.pscId,
-            firstName: dbGuard.firstName,
-            lastName: dbGuard.lastName,
-            employeeReferenceNumber: dbGuard.employeeReferenceNumber,
-            phone: dbGuard.phone,
-            email: dbGuard.email || undefined,
-            address: dbGuard.address,
-            employmentStatus: dbGuard.employmentStatus as EmploymentStatus,
-            vettingStatus: VettingStatus.VETTED,
-            guarantor: {
-              fullName: dbGuard.guarantorName || 'Guarantor',
-              phone: dbGuard.guarantorPhone || '',
-              email: dbGuard.guarantorEmail || undefined,
-              address: dbGuard.guarantorAddress || '',
-              relationship: dbGuard.guarantorRelationship || '',
-            },
-            licence: {
-              licenceNumber: dbGuard.licenceNumber || '',
-              issuingAuthority: dbGuard.licenceIssuingAuthority || 'NSCDC',
-              issueDate: dbGuard.licenceIssueDate || new Date(),
-              expiryDate: dbGuard.licenceExpiryDate || new Date(),
-            },
-            trainings: (dbGuard.trainingRecords as any) || [],
-            equipment: (dbGuard.equipmentIssued as any) || [],
-            deploymentHistory: [],
-            scorecards: (dbGuard.performanceScorecards as any) || [],
-            isEligibleForDeployment: dbGuard.isEligibleForDeployment,
-            ineligibilityReasons: [],
-            createdAt: dbGuard.createdAt,
-            updatedAt: dbGuard.updatedAt,
-          };
+          const mapped = this.mapFromDb(dbGuard);
           this.guards.set(mapped.id, mapped);
           return mapped;
         }
@@ -482,6 +573,18 @@ export class WorkforceService {
     guard.equipment.push(record);
     guard.updatedAt = new Date();
     this.guards.set(guardId, guard);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscGuard.update({
+          where: { id: guardId },
+          data: { equipmentIssued: guard.equipment as any },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return guard;
   }
 
@@ -506,6 +609,18 @@ export class WorkforceService {
 
     guard.updatedAt = new Date();
     this.guards.set(guardId, guard);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscGuard.update({
+          where: { id: guardId },
+          data: { equipmentIssued: guard.equipment as any },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return guard;
   }
 
@@ -528,6 +643,18 @@ export class WorkforceService {
     guard.trainings.push(training);
     guard.updatedAt = new Date();
     this.guards.set(guardId, guard);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscGuard.update({
+          where: { id: guardId },
+          data: { trainingRecords: guard.trainings as any },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return guard;
   }
 
@@ -552,13 +679,23 @@ export class WorkforceService {
     guard.scorecards.push(scorecard);
     guard.updatedAt = new Date();
     this.guards.set(guardId, guard);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscGuard.update({
+          where: { id: guardId },
+          data: { performanceScorecards: guard.scorecards as any },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
     return guard;
   }
 
   async getIneligibleGuardsReport(pscId: string): Promise<GuardProfile[]> {
-    const list = Array.from(this.guards.values()).filter(
-      (g) => g.pscId === pscId && !g.isEligibleForDeployment,
-    );
-    return list;
+    const all = await this.loadGuardsForPsc(pscId);
+    return all.filter((g) => !g.isEligibleForDeployment);
   }
 }
