@@ -87,3 +87,56 @@ export class QueryRosterDto {
   @IsDateString()
   endDate?: string;
 }
+
+export class ShiftCheckInDto {
+  @ApiPropertyOptional({ example: '2026-11-15T06:02:00.000Z' })
+  @IsOptional()
+  @IsDateString()
+  checkInAt?: string;
+
+  @ApiPropertyOptional({ example: 'Guard checked in at North Gate with full gear' })
+  @IsOptional()
+  @IsString()
+  notes?: string;
+}
+
+export class RecordPatrolScanDto {
+  @ApiProperty({ example: 'cp-01' })
+  @IsString()
+  @IsNotEmpty()
+  checkpointId: string;
+
+  @ApiProperty({ example: 'QR-CP-01' })
+  @IsString()
+  @IsNotEmpty()
+  qrOrNfcCode: string;
+
+  @ApiPropertyOptional({ example: 'Water Reservoir Tower' })
+  @IsOptional()
+  @IsString()
+  locationDescription?: string;
+
+  @ApiPropertyOptional({ example: '2026-11-15T08:00:00.000Z' })
+  @IsOptional()
+  @IsDateString()
+  scannedAt?: string;
+}
+
+export class ShiftCheckOutDto {
+  @ApiPropertyOptional({ example: '2026-11-15T18:00:00.000Z' })
+  @IsOptional()
+  @IsDateString()
+  checkOutAt?: string;
+
+  @ApiPropertyOptional({ example: 'All gate logs and radio handed over to night shift relief' })
+  @IsOptional()
+  @IsString()
+  handoverNotes?: string;
+}
+
+export class FlagNoShowDto {
+  @ApiPropertyOptional({ example: 'Guard did not report within 30 minutes of shift start' })
+  @IsOptional()
+  @IsString()
+  reason?: string;
+}

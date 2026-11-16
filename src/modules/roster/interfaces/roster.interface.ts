@@ -1,5 +1,13 @@
 import { AssignmentStatus } from '../../../common/enums/status.enum';
 
+export interface ShiftPatrolScan {
+  id: string;
+  checkpointId: string;
+  qrOrNfcCode: string;
+  locationDescription?: string;
+  scannedAt: Date;
+}
+
 export interface ShiftAssignment {
   id: string;
   pscId: string;
@@ -14,6 +22,12 @@ export interface ShiftAssignment {
   shiftEndTime: Date;
   assignmentStatus: AssignmentStatus;
   isPublished: boolean;
+  checkInAt?: Date;
+  checkOutAt?: Date;
+  handoverNotes?: string;
+  patrolScans?: ShiftPatrolScan[];
+  replacementForShiftId?: string;
+  replacementReason?: string;
   notes?: string;
   createdBy: string;
   modifiedBy: string;
