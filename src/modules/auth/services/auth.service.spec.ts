@@ -1,11 +1,13 @@
 import { ConfigService } from '@nestjs/config';
 import {
   BadGatewayException,
+  ExecutionContext,
   HttpException,
   HttpStatus,
   UnauthorizedException,
 } from '@nestjs/common';
 import * as crypto from 'crypto';
+import { AuthRateLimitGuard } from '../../../common/guards/auth-rate-limit.guard';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { UserRole } from '../../../common/enums/role.enum';
 import { PscCompanyService } from '../../psc-company/services/psc-company.service';
@@ -376,5 +378,73 @@ describe('AuthService & IdentityClientService (Checkpoint 1: T1-T4)', () => {
     expect(() => new IdentityClientService(badProdConfig)).toThrow(
       /SECURITY ERROR: JWT_SECRET must be at least 32 characters/,
     );
+  });
+
+  it('supports non-blocking hashPasswordAsync & verifyPasswordAsync round-trip with PASSWORD_PEPPER and pre-pepper fallback', async () => {
+    const secretJwt = crypto.randomBytes(48).toString('hex');
+    const unpepperedClient = new IdentityClientService(
+      new ConfigService({
+        NODE_ENV: 'test',
+        JWT_SECRET: secretJwt,
+      }),
+    );
+    const pepperedClient = new IdentityClientService(
+      new ConfigService({
+        NODE_ENV: 'test',
+        JWT_SECRET: secretJwt,
+        PASSWORD_PEPPER: 'unit-test-pepper-secret-2026',
+      }),
+    );
+
+    const password = 'StrongP@ssword!2026';
+    const pepperedHash = await pepperedClient.hashPasswordAsync(password);
+    expect(pepperedHash.startsWith('scrypt$32768$8$1$')).toBe(true);
+    await expect(
+      pepperedClient.verifyPasswordAsync(password, pepperedHash),
+    ).resolves.toBe(true);
+    await expect(
+      pepperedClient.verifyPasswordAsync('WrongPassword!', pepperedHash),
+    ).resolves.toBe(false);
+    // Unpeppered client cannot verify a peppered hash
+    await expect(
+      unpepperedClient.verifyPasswordAsync(password, pepperedHash),
+    ).resolves.toBe(false);
+
+    // Pre-pepper hash still verifies when PASSWORD_PEPPER is introduced later
+    const prePepperHash = await unpepperedClient.hashPasswordAsync(password);
+    await expect(
+      pepperedClient.verifyPasswordAsync(password, prePepperHash),
+    ).resolves.toBe(true);
+  });
+
+  it('AuthRateLimitGuard blocks >10 attempts for the same email even when X-Forwarded-For rotates every request', () => {
+    const guard = new AuthRateLimitGuard();
+
+    const makeContext = (ip: string, email: string) =>
+      ({
+        switchToHttp: () => ({
+          getRequest: () => ({
+            path: '/api/v1/auth/login',
+            ip,
+            headers: { 'x-forwarded-for': ip },
+            body: { email },
+          }),
+        }),
+      }) as unknown as ExecutionContext;
+
+    for (let i = 1; i <= 10; i++) {
+      expect(
+        guard.canActivate(makeContext(`198.51.100.${i}`, 'victim@ddsafe.ng')),
+      ).toBe(true);
+    }
+
+    expect(() =>
+      guard.canActivate(makeContext('203.0.113.99', 'VICTIM@ddsafe.ng')),
+    ).toThrow(HttpException);
+
+    // Unrelated target email from a fresh IP is still permitted
+    expect(
+      guard.canActivate(makeContext('203.0.113.100', 'other@ddsafe.ng')),
+    ).toBe(true);
   });
 });
