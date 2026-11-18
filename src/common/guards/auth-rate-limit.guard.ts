@@ -11,15 +11,36 @@ interface RateLimitBucket {
 }
 
 /**
- * Sliding-window rate limiter for public authentication endpoints
+ * Dual-bucket sliding-window rate limiter for public authentication endpoints
  * (`/auth/login`, `/auth/email/verify`, `/auth/password/forgot`) to mitigate
- * credential stuffing and brute-force attacks.
+ * credential stuffing and brute-force attacks while preventing X-Forwarded-For
+ * spoofing from bypassing per-account limits.
  */
 @Injectable()
 export class AuthRateLimitGuard implements CanActivate {
   private readonly buckets: Map<string, RateLimitBucket> = new Map();
   private readonly windowMs = 60 * 1000; // 1 minute window
-  private readonly maxAttempts = 10; // Max 10 attempts per minute per IP + email
+  private readonly maxEmailAttempts = 10; // Max 10 attempts per minute per route + email (IP-independent)
+  private readonly maxIpAttempts = 20; // Max 20 attempts per minute per route + IP
+  private readonly maxBuckets = 10_000;
+
+  private pruneExpiredBuckets(cutoff: number): void {
+    for (const [key, bucket] of this.buckets.entries()) {
+      bucket.timestamps = bucket.timestamps.filter((t) => t > cutoff);
+      if (bucket.timestamps.length === 0) {
+        this.buckets.delete(key);
+      }
+    }
+
+    if (this.buckets.size >= this.maxBuckets) {
+      for (const key of this.buckets.keys()) {
+        this.buckets.delete(key);
+        if (this.buckets.size < this.maxBuckets) {
+          break;
+        }
+      }
+    }
+  }
 
   canActivate(context: ExecutionContext): boolean {
     const req = context.switchToHttp().getRequest<{
@@ -35,27 +56,51 @@ export class AuthRateLimitGuard implements CanActivate {
       (Array.isArray(forwarded) ? forwarded[0] : forwarded?.split(',')[0])?.trim() ||
       req.ip ||
       'unknown-ip';
-    const emailKey =
-      typeof req.body?.email === 'string'
+    const normalizedEmail =
+      typeof req.body?.email === 'string' && req.body.email.trim().length > 0
         ? req.body.email.trim().toLowerCase()
-        : 'any';
+        : null;
     const routeKey = req.path || req.url || 'auth';
-    const key = `${routeKey}:${clientIp}:${emailKey}`;
+    const ipKey = `ip:${routeKey}:${clientIp}`;
+    const emailBucketKey = normalizedEmail
+      ? `email:${routeKey}:${normalizedEmail}`
+      : null;
 
     const now = Date.now();
     const cutoff = now - this.windowMs;
-    const bucket = this.buckets.get(key) || { timestamps: [] };
-    bucket.timestamps = bucket.timestamps.filter((t) => t > cutoff);
 
-    if (bucket.timestamps.length >= this.maxAttempts) {
+    const ipBucket = this.buckets.get(ipKey) || { timestamps: [] };
+    ipBucket.timestamps = ipBucket.timestamps.filter((t) => t > cutoff);
+
+    const emailBucket = emailBucketKey
+      ? this.buckets.get(emailBucketKey) || { timestamps: [] }
+      : null;
+    if (emailBucket) {
+      emailBucket.timestamps = emailBucket.timestamps.filter((t) => t > cutoff);
+    }
+
+    if (
+      ipBucket.timestamps.length >= this.maxIpAttempts ||
+      (emailBucket && emailBucket.timestamps.length >= this.maxEmailAttempts)
+    ) {
       throw new HttpException(
         'Too many authentication attempts. Please wait 60 seconds before retrying.',
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
 
-    bucket.timestamps.push(now);
-    this.buckets.set(key, bucket);
+    if (this.buckets.size >= this.maxBuckets) {
+      this.pruneExpiredBuckets(cutoff);
+    }
+
+    ipBucket.timestamps.push(now);
+    this.buckets.set(ipKey, ipBucket);
+
+    if (emailBucketKey && emailBucket) {
+      emailBucket.timestamps.push(now);
+      this.buckets.set(emailBucketKey, emailBucket);
+    }
+
     return true;
   }
 }

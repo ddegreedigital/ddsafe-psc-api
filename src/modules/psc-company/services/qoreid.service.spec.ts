@@ -178,5 +178,53 @@ describe('QoreIdService - CAC Verification Integration', () => {
 
     fetchSpy.mockRestore();
   });
+
+  it('should fail fast in production if QOREID_CLIENT_ID or QOREID_CLIENT_SECRET is missing or mock', () => {
+    const missingProdConfig = new ConfigService({
+      NODE_ENV: 'production',
+    });
+    expect(() => new QoreIdService(missingProdConfig)).toThrow(
+      /QOREID_CLIENT_ID and QOREID_CLIENT_SECRET must be configured with non-mock credentials in production/,
+    );
+
+    const mockProdConfig = new ConfigService({
+      NODE_ENV: 'production',
+      QOREID_CLIENT_ID: 'qoreid_test_mock_client_id',
+      QOREID_CLIENT_SECRET: 'qoreid_test_mock_client_secret',
+    });
+    expect(() => new QoreIdService(mockProdConfig)).toThrow(
+      /QOREID_CLIENT_ID and QOREID_CLIENT_SECRET must be configured with non-mock credentials in production/,
+    );
+  });
+
+  it('should reject test-qoreid-signature outside NODE_ENV=test and accept it only in test mode', () => {
+    const devService = new QoreIdService(
+      new ConfigService({
+        NODE_ENV: 'development',
+        QOREID_CLIENT_ID: 'qoreid_test_mock_dev_id',
+        QOREID_CLIENT_SECRET: 'qoreid_test_mock_dev_secret',
+      }),
+    );
+    expect(devService.isMockMode).toBe(true);
+    expect(
+      devService.verifyWebhookSignature('test-qoreid-signature', { id: 123 }),
+    ).toBe(false);
+
+    const prodService = new QoreIdService(
+      new ConfigService({
+        NODE_ENV: 'production',
+        QOREID_CLIENT_ID: 'live_qoreid_client_id',
+        QOREID_CLIENT_SECRET: 'live_qoreid_client_secret',
+      }),
+    );
+    expect(prodService.isMockMode).toBe(false);
+    expect(
+      prodService.verifyWebhookSignature('test-qoreid-signature', { id: 123 }),
+    ).toBe(false);
+
+    expect(
+      qoreIdService.verifyWebhookSignature('test-qoreid-signature', { id: 123 }),
+    ).toBe(true);
+  });
 });
 
