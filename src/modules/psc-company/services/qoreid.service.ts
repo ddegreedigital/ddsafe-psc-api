@@ -30,6 +30,7 @@ const CORPORATE_SUFFIX_TOKENS = new Set([
 @Injectable()
 export class QoreIdService {
   private readonly logger = new Logger(QoreIdService.name);
+  private readonly nodeEnv: string;
   private readonly baseUrl: string;
   private readonly clientId: string;
   private readonly clientSecret: string;
@@ -43,19 +44,50 @@ export class QoreIdService {
   private recordsByPscId: Map<string, QoreIdCacVerificationRecord> = new Map();
 
   constructor(private readonly configService: ConfigService) {
+    this.nodeEnv = (
+      this.configService.get<string>('NODE_ENV') ||
+      process.env.NODE_ENV ||
+      'development'
+    ).toLowerCase();
+
     this.baseUrl = (
       this.configService.get<string>('QOREID_BASE_URL') ||
       'https://api.qoreid.com'
     ).replace(/\/+$/, '');
-    this.clientId =
-      this.configService.get<string>('QOREID_CLIENT_ID') ||
-      'qoreid_test_mock_client_id';
+
+    const configuredClientId = this.configService
+      .get<string>('QOREID_CLIENT_ID')
+      ?.trim();
+    const configuredClientSecret = this.configService
+      .get<string>('QOREID_CLIENT_SECRET')
+      ?.trim();
+    const configuredWebhookSecret = this.configService
+      .get<string>('QOREID_WEBHOOK_SECRET')
+      ?.trim();
+
+    if (this.nodeEnv === 'production') {
+      if (
+        !configuredClientId ||
+        !configuredClientSecret ||
+        configuredClientId.startsWith('qoreid_test_mock') ||
+        configuredClientSecret.startsWith('qoreid_test_mock')
+      ) {
+        throw new Error(
+          'QOREID_CLIENT_ID and QOREID_CLIENT_SECRET must be configured with non-mock credentials in production.',
+        );
+      }
+
+      if (configuredWebhookSecret?.startsWith('qoreid_test_mock')) {
+        throw new Error(
+          'QOREID_WEBHOOK_SECRET must not be a mock secret in production.',
+        );
+      }
+    }
+
+    this.clientId = configuredClientId || 'qoreid_test_mock_client_id';
     this.clientSecret =
-      this.configService.get<string>('QOREID_CLIENT_SECRET') ||
-      'qoreid_test_mock_client_secret';
-    this.webhookSecret =
-      this.configService.get<string>('QOREID_WEBHOOK_SECRET') ||
-      this.clientSecret;
+      configuredClientSecret || 'qoreid_test_mock_client_secret';
+    this.webhookSecret = configuredWebhookSecret || this.clientSecret;
     const configuredTier = this.configService.get<string>(
       'QOREID_CAC_TIER',
       'basic',
@@ -67,12 +99,16 @@ export class QoreIdService {
   }
 
   get isMockMode(): boolean {
+    if (this.nodeEnv === 'production') {
+      return false;
+    }
+
     return (
       !this.clientId ||
       !this.clientSecret ||
       this.clientId.startsWith('qoreid_test_mock') ||
       this.clientSecret.startsWith('qoreid_test_mock') ||
-      process.env.NODE_ENV === 'test'
+      this.nodeEnv === 'test'
     );
   }
 
@@ -415,7 +451,11 @@ export class QoreIdService {
       return false;
     }
 
-    if (this.isMockMode && signature === 'test-qoreid-signature') {
+    if (
+      this.isMockMode &&
+      this.nodeEnv === 'test' &&
+      signature === 'test-qoreid-signature'
+    ) {
       return true;
     }
 
@@ -433,10 +473,18 @@ export class QoreIdService {
         .digest('hex')
         .toLowerCase();
 
-      const expectedBuf = Buffer.from(hash, 'utf8');
-      const receivedBuf = Buffer.from(signature.toLowerCase(), 'utf8');
+      const normalizedSignature = signature.trim().toLowerCase();
+      if (!/^[0-9a-f]+$/.test(normalizedSignature)) {
+        return false;
+      }
 
-      if (expectedBuf.length !== receivedBuf.length) {
+      const expectedBuf = Buffer.from(hash, 'hex');
+      const receivedBuf = Buffer.from(normalizedSignature, 'hex');
+
+      if (
+        normalizedSignature.length !== hash.length ||
+        expectedBuf.length !== receivedBuf.length
+      ) {
         return false;
       }
 

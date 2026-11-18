@@ -16,6 +16,7 @@ import {
 @Injectable()
 export class PaystackService {
   private readonly logger = new Logger(PaystackService.name);
+  private readonly nodeEnv: string;
   private readonly secretKey: string;
   private readonly publicKey: string;
   private readonly baseUrl: string;
@@ -27,12 +28,41 @@ export class PaystackService {
   private transactions: Map<string, PaystackTransactionRecord> = new Map();
 
   constructor(private readonly configService: ConfigService) {
-    this.secretKey =
-      this.configService.get<string>('PAYSTACK_SECRET_KEY') ||
-      'sk_test_mock_paystack_secret_key';
+    this.nodeEnv = (
+      this.configService.get<string>('NODE_ENV') ||
+      process.env.NODE_ENV ||
+      'development'
+    ).toLowerCase();
+
+    const configuredSecretKey = this.configService
+      .get<string>('PAYSTACK_SECRET_KEY')
+      ?.trim();
+    const configuredPublicKey = this.configService
+      .get<string>('PAYSTACK_PUBLIC_KEY')
+      ?.trim();
+
+    if (
+      this.nodeEnv === 'production' &&
+      (!configuredSecretKey || configuredSecretKey.startsWith('sk_test_mock'))
+    ) {
+      throw new Error(
+        'PAYSTACK_SECRET_KEY must be configured with a non-mock key in production.',
+      );
+    }
+
+    if (
+      this.nodeEnv === 'production' &&
+      configuredPublicKey?.startsWith('pk_test_mock')
+    ) {
+      throw new Error(
+        'PAYSTACK_PUBLIC_KEY must not be a mock key in production.',
+      );
+    }
+
+    this.secretKey = configuredSecretKey || 'sk_test_mock_paystack_secret_key';
     this.publicKey =
-      this.configService.get<string>('PAYSTACK_PUBLIC_KEY') ||
-      'pk_test_mock_paystack_public_key';
+      configuredPublicKey ||
+      (this.nodeEnv === 'production' ? '' : 'pk_test_mock_paystack_public_key');
     this.baseUrl =
       this.configService.get<string>('PAYSTACK_BASE_URL') ||
       'https://api.paystack.co';
@@ -48,9 +78,13 @@ export class PaystackService {
   }
 
   get isMockMode(): boolean {
+    if (this.nodeEnv === 'production') {
+      return false;
+    }
+
     return (
       this.secretKey.startsWith('sk_test_mock') ||
-      process.env.NODE_ENV === 'test'
+      this.nodeEnv === 'test'
     );
   }
 
@@ -287,8 +321,12 @@ export class PaystackService {
       return false;
     }
 
-    // Accept special test-signature in mock mode
-    if (this.isMockMode && signature === 'test-signature') {
+    // Accept special test-signature only in test + mock mode
+    if (
+      this.isMockMode &&
+      this.nodeEnv === 'test' &&
+      signature === 'test-signature'
+    ) {
       return true;
     }
 
@@ -306,10 +344,18 @@ export class PaystackService {
         .digest('hex')
         .toLowerCase();
 
-      const expectedBuf = Buffer.from(hash, 'utf8');
-      const receivedBuf = Buffer.from(signature.toLowerCase(), 'utf8');
+      const normalizedSignature = signature.trim().toLowerCase();
+      if (!/^[0-9a-f]+$/.test(normalizedSignature)) {
+        return false;
+      }
 
-      if (expectedBuf.length !== receivedBuf.length) {
+      const expectedBuf = Buffer.from(hash, 'hex');
+      const receivedBuf = Buffer.from(normalizedSignature, 'hex');
+
+      if (
+        normalizedSignature.length !== hash.length ||
+        expectedBuf.length !== receivedBuf.length
+      ) {
         return false;
       }
 
