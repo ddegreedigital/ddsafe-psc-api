@@ -77,5 +77,51 @@ describe('PaystackService - Payment Gateway Integration', () => {
     expect(paystackService.getSubscriptionFee('MONTHLY')).toBe(150000);
     expect(paystackService.getSubscriptionFee('ANNUAL')).toBe(1500000);
   });
+
+  it('should fail fast in production if PAYSTACK_SECRET_KEY is missing or a mock key', () => {
+    const missingProdConfig = new ConfigService({
+      NODE_ENV: 'production',
+    });
+    expect(() => new PaystackService(missingProdConfig)).toThrow(
+      /PAYSTACK_SECRET_KEY must be configured with a non-mock key in production/,
+    );
+
+    const mockProdConfig = new ConfigService({
+      NODE_ENV: 'production',
+      PAYSTACK_SECRET_KEY: 'sk_test_mock_paystack_secret_key',
+    });
+    expect(() => new PaystackService(mockProdConfig)).toThrow(
+      /PAYSTACK_SECRET_KEY must be configured with a non-mock key in production/,
+    );
+  });
+
+  it('should reject test-signature outside NODE_ENV=test and allow it only in test mode', () => {
+    const devService = new PaystackService(
+      new ConfigService({
+        NODE_ENV: 'development',
+        PAYSTACK_SECRET_KEY: 'sk_test_mock_paystack_dev',
+      }),
+    );
+    expect(devService.isMockMode).toBe(true);
+    expect(
+      devService.verifyWebhookSignature('test-signature', { event: 'charge.success' }),
+    ).toBe(false);
+
+    const prodService = new PaystackService(
+      new ConfigService({
+        NODE_ENV: 'production',
+        PAYSTACK_SECRET_KEY: 'sk_live_real_secret_key_for_prod',
+        PAYSTACK_PUBLIC_KEY: 'pk_live_real_public_key_for_prod',
+      }),
+    );
+    expect(prodService.isMockMode).toBe(false);
+    expect(
+      prodService.verifyWebhookSignature('test-signature', { event: 'charge.success' }),
+    ).toBe(false);
+
+    expect(
+      paystackService.verifyWebhookSignature('test-signature', { event: 'charge.success' }),
+    ).toBe(true);
+  });
 });
 

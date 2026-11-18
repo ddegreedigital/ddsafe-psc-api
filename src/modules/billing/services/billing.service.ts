@@ -14,6 +14,8 @@ import { GenerateInvoiceDto, RecordPaymentDto } from '../dto/invoice.dto';
 import { ContractsService } from '../../contracts/services/contracts.service';
 import { PaystackService } from './paystack.service';
 import { PscCompanyService } from '../../psc-company/services/psc-company.service';
+import { RosterService } from '../../roster/services/roster.service';
+import { AssignmentStatus } from '../../../common/enums/status.enum';
 import {
   InitializeInvoicePaymentDto,
   InitializeSubscriptionPaymentDto,
@@ -33,6 +35,7 @@ export class BillingService {
     @Optional() private readonly paystackService?: PaystackService,
     @Optional() private readonly pscCompanyService?: PscCompanyService,
     @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly rosterService?: RosterService,
   ) {
     this.paystackServiceInstance =
       this.paystackService || new PaystackService(new ConfigService());
@@ -123,9 +126,28 @@ export class BillingService {
     const adjustmentAmount = dto.adjustmentAmount || 0;
     const totalAmount = subtotal + taxAmount - adjustmentAmount;
 
+    let validatedShiftsCount = 0;
+    if (this.rosterService) {
+      try {
+        const shifts = await this.rosterService.listAssignments(pscId, {
+          estateId: dto.estateId,
+        });
+        validatedShiftsCount = shifts.filter(
+          (s) =>
+            s.assignmentStatus !== AssignmentStatus.NO_SHOW &&
+            s.assignmentStatus !== AssignmentStatus.REPLACED,
+        ).length;
+      } catch {
+        // Fallback when roster not queried
+      }
+    }
+
     const lineItems: InvoiceLineItem[] = [
       {
-        description: `Contracted Guard Deployment (${contract.requiredGuardHeadcount} Guards - ${dto.billingPeriod})`,
+        description:
+          validatedShiftsCount > 0
+            ? `Contracted Guard Deployment (${contract.requiredGuardHeadcount} Guards, ${validatedShiftsCount} Validated Shifts - ${dto.billingPeriod})`
+            : `Contracted Guard Deployment (${contract.requiredGuardHeadcount} Guards - ${dto.billingPeriod})`,
         quantity: contract.requiredGuardHeadcount,
         unitPrice: Math.round(subtotal / contract.requiredGuardHeadcount),
         totalAmount: subtotal,

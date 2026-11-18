@@ -1,10 +1,13 @@
 import { Global, Module } from '@nestjs/common';
-import { AccessAuditController } from './controllers/access-audit.controller';
+import {
+  AccessAuditController,
+  ProhibitedResourcesController,
+} from './controllers/access-audit.controller';
 import { AccessAuditService } from './services/access-audit.service';
 
 @Global()
 @Module({
-  controllers: [AccessAuditController],
+  controllers: [AccessAuditController, ProhibitedResourcesController],
   providers: [AccessAuditService],
   exports: [AccessAuditService],
 })

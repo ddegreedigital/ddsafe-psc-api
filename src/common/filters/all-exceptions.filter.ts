@@ -6,6 +6,7 @@ import {
   HttpStatus,
   Logger,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { Request, Response } from 'express';
 
 @Catch()
@@ -17,8 +18,18 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const response = ctx.getResponse<Response>();
     const request = ctx.getRequest<Request>();
 
+    const headerVal = request.headers?.['x-request-id'];
+    const rawRequestId = Array.isArray(headerVal) ? headerVal[0] : headerVal;
+    const requestId =
+      typeof rawRequestId === 'string' && rawRequestId.trim().length > 0
+        ? rawRequestId.trim()
+        : crypto.randomUUID();
+    response.setHeader('x-request-id', requestId);
+
+    const isProd = (process.env.NODE_ENV || '').toLowerCase() === 'production';
+
     let status = HttpStatus.INTERNAL_SERVER_ERROR;
-    let message = 'Internal server error';
+    let message: any = 'Internal server error';
     let code = 'INTERNAL_SERVER_ERROR';
     let details: any = undefined;
 
@@ -33,9 +44,29 @@ export class AllExceptionsFilter implements ExceptionFilter {
         code = resObj.error || HttpStatus[status] || 'HTTP_ERROR';
         details = resObj.details || (Array.isArray(resObj.message) ? resObj.message : undefined);
       }
+      if (status >= HttpStatus.INTERNAL_SERVER_ERROR) {
+        this.logger.error(
+          `[${requestId}] HttpException (${status}): ${exception.message}`,
+          exception.stack,
+        );
+      }
     } else if (exception instanceof Error) {
-      message = exception.message;
-      this.logger.error(`Unhandled Exception: ${exception.message}`, exception.stack);
+      this.logger.error(
+        `[${requestId}] Unhandled Exception: ${exception.message}`,
+        exception.stack,
+      );
+      if (!isProd) {
+        message = exception.message;
+      }
+    } else {
+      this.logger.error(
+        `[${requestId}] Unhandled Non-Error Exception: ${String(exception)}`,
+      );
+    }
+
+    if (isProd && status >= HttpStatus.INTERNAL_SERVER_ERROR && !(exception instanceof HttpException)) {
+      message = 'Internal server error';
+      details = undefined;
     }
 
     response.status(status).json({
@@ -43,6 +74,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       code,
       message,
       details,
+      requestId,
       timestamp: new Date().toISOString(),
       path: request.url,
     });

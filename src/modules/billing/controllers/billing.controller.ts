@@ -30,6 +30,9 @@ import {
   PaystackPaymentVerifyResultDto,
 } from '../dto/paystack.dto';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
+import { Public } from '../../../common/decorators/public.decorator';
+import { Roles } from '../../../common/decorators/roles.decorator';
+import { UserRole } from '../../../common/enums/role.enum';
 
 @ApiTags('Contracts & Billing')
 @ApiBearerAuth()
@@ -38,6 +41,12 @@ export class BillingController {
   constructor(private readonly billingService: BillingService) {}
 
   @Post('invoices')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Generate Estate Client Invoice (Step 16)',
     description:
@@ -54,6 +63,12 @@ export class BillingController {
   }
 
   @Get('invoices')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'List Invoices',
     description: 'Retrieves issued invoices, payment status, and outstanding balances.',
@@ -68,6 +83,12 @@ export class BillingController {
   }
 
   @Get('invoices/:id')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({ summary: 'Get Invoice Details & Breakdown' })
   async getInvoice(
     @Query('pscId') pscId: string = 'psc-secureforce-001',
@@ -78,6 +99,12 @@ export class BillingController {
   }
 
   @Patch('invoices/:id/payment')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Record Invoice Payment (Manual / Direct)',
     description:
@@ -97,6 +124,12 @@ export class BillingController {
   // =========================================================================
 
   @Post('invoices/:id/initialize-payment')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Initialize Paystack Checkout for Invoice Payment (Step 16)',
     description:
@@ -122,6 +155,12 @@ export class BillingController {
   }
 
   @Get('invoices/:id/verify-payment/:reference')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Verify Paystack Payment for Invoice (Step 16)',
     description:
@@ -147,6 +186,11 @@ export class BillingController {
   }
 
   @Post('subscription/initialize')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'Initialize Paystack Checkout for PSC Multi-Site Product Activation (Step 3)',
     description:
@@ -165,17 +209,11 @@ export class BillingController {
   }
 
   @Get('subscription/verify/:reference')
-  @ApiOperation({
-    summary: 'Verify Paystack Payment and Activate Multi-Site Subscription (Step 3)',
-    description:
-      'Verifies the PSC subscription transaction with Paystack and immediately unlocks the dedicated multi-site PSC workspace upon payment confirmation.',
-  })
-  @ApiQuery({ name: 'pscId', required: true, description: 'PSC Company ID' })
-  @ApiParam({ name: 'reference', description: 'Paystack transaction reference' })
-  @ApiResponse({
-    status: 200,
-    description: 'Subscription verified and product activated',
-  })
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   async verifySubscriptionPayment(
     @Query('pscId') pscId: string,
     @Param('reference') reference: string,
@@ -190,6 +228,7 @@ export class BillingController {
     );
   }
 
+  @Public()
   @Post('webhook')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
@@ -212,6 +251,12 @@ export class BillingController {
   }
 
   @Get('transactions')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'List Paystack Gateway Transactions',
     description: 'Audits payment gateway activity, statuses, and transaction references.',
