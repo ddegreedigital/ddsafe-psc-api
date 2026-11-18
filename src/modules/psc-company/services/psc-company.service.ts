@@ -209,7 +209,7 @@ export class PscCompanyService {
     });
 
     // Hash password outside the DB transaction so CPU-bound scrypt never holds a DB transaction open
-    const precomputedPasswordHash = this.authService.hashPassword(
+    const precomputedPasswordHash = await this.authService.hashPasswordAsync(
       dto.adminPassword,
     );
     let createdAdminId: string;

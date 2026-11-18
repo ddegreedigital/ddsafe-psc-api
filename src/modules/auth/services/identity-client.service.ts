@@ -82,12 +82,18 @@ export class IdentityClientService {
   private readonly localFallbackEnabled: boolean;
   private readonly requestTimeoutMs: number;
   private readonly clockSkewSeconds = 30;
+  private readonly passwordPepper?: string;
+  private readonly maxConcurrentKdf = 16;
+  private activeKdfCount = 0;
+  private readonly kdfWaitQueue: Array<() => void> = [];
 
   private jwksCache: { keys: JwkKey[]; fetchedAt: number } | null = null;
   private readonly jwksCacheTtlMs = 15 * 60 * 1000; // 15 minutes
 
   constructor(private readonly configService: ConfigService) {
     this.nodeEnv = this.configService.get<string>('NODE_ENV', 'development');
+    this.passwordPepper =
+      this.configService.get<string>('PASSWORD_PEPPER')?.trim() || undefined;
     this.baseUrl = this.configService
       .get<string>(
         'IDENTITY_SERVICE_URL',
@@ -501,6 +507,112 @@ export class IdentityClientService {
     return `${header}.${payload}.${signature}`;
   }
 
+  private async withKdfSlot<T>(task: () => Promise<T>): Promise<T> {
+    while (this.activeKdfCount >= this.maxConcurrentKdf) {
+      await new Promise<void>((resolve) => {
+        this.kdfWaitQueue.push(resolve);
+      });
+    }
+    this.activeKdfCount += 1;
+    try {
+      return await task();
+    } finally {
+      this.activeKdfCount -= 1;
+      this.kdfWaitQueue.shift()?.();
+    }
+  }
+
+  private applyPepper(password: string, usePepper = true): string {
+    if (usePepper && this.passwordPepper) {
+      return crypto
+        .createHmac('sha256', this.passwordPepper)
+        .update(password, 'utf8')
+        .digest('hex');
+    }
+    return password;
+  }
+
+  private scryptAsync(
+    secret: string,
+    salt: string,
+    keylen: number,
+    options?: crypto.ScryptOptions,
+  ): Promise<Buffer> {
+    return this.withKdfSlot(
+      () =>
+        new Promise<Buffer>((resolve, reject) => {
+          crypto.scrypt(secret, salt, keylen, options ?? {}, (err, derivedKey) => {
+            if (err) {
+              reject(err);
+              return;
+            }
+            resolve(derivedKey);
+          });
+        }),
+    );
+  }
+
+  private parseStoredScryptHash(storedHash?: string | null):
+    | {
+        kind: 'param';
+        N: number;
+        r: number;
+        p: number;
+        salt: string;
+        expected: Buffer;
+      }
+    | {
+        kind: 'legacy';
+        salt: string;
+        expected: Buffer;
+      }
+    | null {
+    if (!storedHash || !storedHash.startsWith('scrypt$')) return null;
+
+    const parts = storedHash.split('$');
+    if (parts.length === 6) {
+      const N = Number(parts[1]);
+      const r = Number(parts[2]);
+      const p = Number(parts[3]);
+      const salt = parts[4];
+      const hash = parts[5];
+
+      if (
+        !Number.isInteger(N) ||
+        !Number.isInteger(r) ||
+        !Number.isInteger(p) ||
+        N < 2 ||
+        N > 1048576 ||
+        (N & (N - 1)) !== 0 ||
+        r < 1 ||
+        r > 64 ||
+        p < 1 ||
+        p > 16 ||
+        128 * N * r + 128 * r * p > 64 * 1024 * 1024 ||
+        !salt ||
+        !hash
+      ) {
+        return null;
+      }
+
+      const expected = Buffer.from(hash, 'hex');
+      if (expected.length === 0) return null;
+
+      return { kind: 'param', N, r, p, salt, expected };
+    }
+
+    if (parts.length === 3) {
+      const [, salt, hash] = parts;
+      if (!salt || !hash) return null;
+      const expected = Buffer.from(hash, 'hex');
+      if (expected.length === 0) return null;
+
+      return { kind: 'legacy', salt, expected };
+    }
+
+    return null;
+  }
+
   /**
    * Hashes a password with OWASP-grade scrypt parameters (N=32768, r=8, p=1).
    */
@@ -510,7 +622,7 @@ export class IdentityClientService {
     const p = 1;
     const salt = crypto.randomBytes(16).toString('hex');
     const derived = crypto
-      .scryptSync(password, salt, 64, {
+      .scryptSync(this.applyPepper(password), salt, 64, {
         N,
         r,
         p,
@@ -521,41 +633,98 @@ export class IdentityClientService {
   }
 
   /**
-   * Constant-time password verification supporting parameterized scrypt hashes.
+   * Non-blocking OWASP-grade scrypt password hashing (N=32768, r=8, p=1)
+   * with optional HMAC-SHA256 pepper and bounded KDF concurrency.
    */
-  verifyPassword(password: string, storedHash?: string | null): boolean {
-    if (!storedHash || !storedHash.startsWith('scrypt$')) return false;
-
-    const parts = storedHash.split('$');
-    if (parts.length === 6) {
-      const N = Number(parts[1]);
-      const r = Number(parts[2]);
-      const p = Number(parts[3]);
-      const salt = parts[4];
-      const hash = parts[5];
-      if (!N || !r || !p || !salt || !hash) return false;
-      const derived = crypto.scryptSync(password, salt, 64, {
+  async hashPasswordAsync(password: string): Promise<string> {
+    const N = 32768;
+    const r = 8;
+    const p = 1;
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = await this.scryptAsync(
+      this.applyPepper(password),
+      salt,
+      64,
+      {
         N,
         r,
         p,
         maxmem: 64 * 1024 * 1024,
-      });
-      const expected = Buffer.from(hash, 'hex');
+      },
+    );
+    return `scrypt$${N}$${r}$${p}$${salt}$${derived.toString('hex')}`;
+  }
+
+  /**
+   * Constant-time password verification supporting parameterized scrypt hashes.
+   */
+  verifyPassword(password: string, storedHash?: string | null): boolean {
+    const parsed = this.parseStoredScryptHash(storedHash);
+    if (!parsed) return false;
+
+    const verifyCandidate = (secret: string): boolean => {
+      const derived =
+        parsed.kind === 'param'
+          ? crypto.scryptSync(secret, parsed.salt, 64, {
+              N: parsed.N,
+              r: parsed.r,
+              p: parsed.p,
+              maxmem: 64 * 1024 * 1024,
+            })
+          : crypto.scryptSync(secret, parsed.salt, 64);
+
       return (
-        derived.length === expected.length &&
-        crypto.timingSafeEqual(derived, expected)
+        derived.length === parsed.expected.length &&
+        crypto.timingSafeEqual(derived, parsed.expected)
       );
+    };
+
+    if (verifyCandidate(this.applyPepper(password, true))) {
+      return true;
     }
 
-    if (parts.length === 3) {
-      const [, salt, hash] = parts;
-      if (!salt || !hash) return false;
-      const derived = crypto.scryptSync(password, salt, 64);
-      const expected = Buffer.from(hash, 'hex');
+    if (this.passwordPepper) {
+      return verifyCandidate(this.applyPepper(password, false));
+    }
+
+    return false;
+  }
+
+  /**
+   * Non-blocking constant-time password verification supporting both 6-part
+   * parameterized scrypt hashes and legacy 3-part hashes, with transparent
+   * fallback for pre-pepper hashes when PASSWORD_PEPPER is configured.
+   */
+  async verifyPasswordAsync(
+    password: string,
+    storedHash?: string | null,
+  ): Promise<boolean> {
+    const parsed = this.parseStoredScryptHash(storedHash);
+    if (!parsed) return false;
+
+    const verifyCandidate = async (secret: string): Promise<boolean> => {
+      const derived =
+        parsed.kind === 'param'
+          ? await this.scryptAsync(secret, parsed.salt, 64, {
+              N: parsed.N,
+              r: parsed.r,
+              p: parsed.p,
+              maxmem: 64 * 1024 * 1024,
+            })
+          : await this.scryptAsync(secret, parsed.salt, 64);
+
       return (
-        derived.length === expected.length &&
-        crypto.timingSafeEqual(derived, expected)
+        derived.length === parsed.expected.length &&
+        crypto.timingSafeEqual(derived, parsed.expected)
       );
+    };
+
+    if (await verifyCandidate(this.applyPepper(password, true))) {
+      return true;
+    }
+
+    if (this.passwordPepper) {
+      return verifyCandidate(this.applyPepper(password, false));
     }
 
     return false;

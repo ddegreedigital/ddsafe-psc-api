@@ -155,6 +155,10 @@ export class AuthService {
     return this.identityClient.hashPassword(password);
   }
 
+  async hashPasswordAsync(password: string): Promise<string> {
+    return this.identityClient.hashPasswordAsync(password);
+  }
+
   /**
    * Ensures an email does not already exist in either `PscUser` or `PscPlatformAdmin`.
    */
@@ -266,10 +270,10 @@ export class AuthService {
     if (localPlatformAdmin) {
       if (
         localPlatformAdmin.identityId ||
-        !this.identityClient.verifyPassword(
+        !(await this.identityClient.verifyPasswordAsync(
           dto.password,
           localPlatformAdmin.passwordHash,
-        )
+        ))
       ) {
         throw new UnauthorizedException('Invalid email or password');
       }
@@ -316,10 +320,10 @@ export class AuthService {
     if (
       !localPscUser ||
       localPscUser.identityId ||
-      !this.identityClient.verifyPassword(
+      !(await this.identityClient.verifyPasswordAsync(
         dto.password,
         localPscUser.passwordHash,
-      )
+      ))
     ) {
       throw new UnauthorizedException('Invalid email or password');
     }
@@ -517,7 +521,8 @@ export class AuthService {
     }
 
     const passwordHash =
-      params.passwordHash || this.identityClient.hashPassword(params.password);
+      params.passwordHash ||
+      (await this.identityClient.hashPasswordAsync(params.password));
     const id = crypto.randomUUID();
     const record: PscUserRecord = {
       id,
@@ -693,7 +698,7 @@ export class AuthService {
     await this.ensureEmailAvailableAcrossTables(email);
 
     const passwordHash = dto.password
-      ? this.identityClient.hashPassword(dto.password)
+      ? await this.identityClient.hashPasswordAsync(dto.password)
       : undefined;
 
     const id = crypto.randomUUID();
