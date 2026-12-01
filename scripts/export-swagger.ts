@@ -21,6 +21,18 @@ async function exportSwagger() {
       },
       'bearer',
     )
+    .addTag('Role Accounts (Inspectors, HR & Finance)')
+    .addTag('File Uploads & Media Assets (Cloudflare R2)')
+    .addTag('Field Inspector Feedback')
+    .addTag('HR Recruitment Pipeline')
+    .addTag('Guard Leaves & Balances')
+    .addTag('Guard Overtime Logs')
+    .addTag('Guard Welfare & Medicals')
+    .addTag('Payroll, PAYE & PenCom Ledgers')
+    .addTag('Firearms & Armory Register')
+    .addTag('SLA Policies & Compliance')
+    .addTag('NDPA 2023 Data Protection Compliance')
+    .addTag('Client Directory, Comms & CSAT Ratings')
     .build();
 
   const document = SwaggerModule.createDocument(app, config);

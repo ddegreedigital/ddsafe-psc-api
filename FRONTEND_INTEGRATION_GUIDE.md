@@ -1034,7 +1034,43 @@ If you prefer redirecting to the hosted Paystack checkout page:
 
 ---
 
-## 9. Need Help or Found an Issue?
+## 9. Phase 10 — Extended HR, Payroll, Armory, NDPA 2023, SLA, Uploads & Client CRM Endpoints
+
+### Authentication & Role Accounts
+- `POST /auth/change-password` — Validates `currentPassword` & `newPassword` (12–128 chars), revokes active token, and updates local credentials or triggers Identity Service password reset.
+- `POST /auth/logout` — Revokes active Bearer token and optional `refreshToken` (supports `allDevices: true`).
+- `GET / POST /psc/inspectors`, `PATCH /psc/inspectors/:id` — Manage `INSPECTOR` accounts and `assignedSiteIds`.
+- `GET / POST /psc/hr-users`, `PATCH /psc/hr-users/:id` — Manage `HR_MANAGER` accounts.
+- `GET / POST /psc/finance-users`, `PATCH /psc/finance-users/:id` — Manage `FINANCE_MANAGER` accounts.
+
+### Multipart File Uploads (Cloudflare R2 + Local Fallback)
+- `POST /psc/uploads` & `POST /uploads` — `multipart/form-data` (`file`, `category`: `LOGO | COMPLIANCE_DOC | LICENCE | CERTIFICATE | AUDIT_EVIDENCE | INCIDENT_EVIDENCE | WELFARE | FIREARM | CANDIDATE_CV | GENERAL`).
+- `POST /psc/uploads/batch` & `POST /uploads/batch` — Upload up to 10 evidence files (`files[]`).
+- `POST /psc/uploads/presign` — Generate presigned `PUT` URL when Cloudflare R2 is configured.
+
+### Recruitment, Leaves, Overtime & Welfare
+- `GET / POST /psc/candidates`, `GET / PATCH /psc/candidates/:id`, `PATCH /psc/candidates/:id/stage`, `POST /psc/candidates/:id/hire` (alias `/convert-to-guard`).
+- `GET / POST /psc/leaves`, `GET /psc/leaves/balances/:guardId`, `GET /psc/leaves/:id`, `PATCH /psc/leaves/:id/(approve|reject|cancel)`.
+- `GET / POST /psc/overtime`, `GET /psc/overtime/:id`, `PATCH /psc/overtime/:id/(approve|reject)`.
+- `GET /psc/welfare/summary`, `GET / POST /psc/welfare/medical-incidents`, `GET / PATCH /psc/welfare/medical-incidents/:id`, `GET / POST /psc/welfare/complaints`, `GET / PATCH /psc/welfare/complaints/:id`.
+
+### Nigerian Statutory Payroll (`YYYY-MM`)
+- `GET / POST /psc/payroll/runs`, `GET /psc/payroll/runs/:id`, `POST /psc/payroll/runs/:id/calculate`.
+- `PATCH /psc/payroll/runs/:id/approve`, `PATCH /psc/payroll/runs/:id/mark-paid`.
+- `GET /psc/payroll/runs/:id/payslips`, `GET /psc/payroll/payslips/:payslipId`.
+- `GET /psc/payroll/runs/:id/bank-export?format=csv|json` — NIBSS / Paystack Bulk Transfer schedule.
+- `GET /psc/payroll/ledgers/paye`, `GET /psc/payroll/ledgers/pension`, `PATCH /psc/payroll/ledgers/:id/remit`.
+
+### Firearms Armory, SLA, NDPA 2023, Client CRM & Inspector Feedback
+- `GET / POST /psc/firearms`, `GET / PATCH /psc/firearms/:id`, `POST /psc/firearms/:id/(issue|return)`, `GET /psc/firearms/ammunition`, `POST /psc/firearms/ammunition/movements`, `GET / POST /psc/firearms/inspections`, `POST /psc/firearms/:id/inspections`.
+- `GET /psc/sla`, `GET / PUT /psc/sla/:contractId`, `PATCH /psc/sla/:id`, `GET / POST /psc/sla-breaches`, `POST /psc/sla-breaches/evaluate`, `GET / PATCH /psc/sla-breaches/:id`.
+- `GET /psc/ndpa/checklist`, `PATCH /psc/ndpa/checklist/:itemKey`, `GET /psc/ndpa/retention`, `GET / PUT /psc/ndpa/retention/:estateId`, `GET / POST /psc/ndpa/breaches`, `GET / PATCH /psc/ndpa/breaches/:id`, `GET /psc/ndpa-access-log`.
+- `GET / POST /psc/clients`, `GET / PATCH /psc/clients/:id`, `GET / POST /psc/estates`, `GET / PATCH /psc/estates/:id`, `GET / POST /psc/client-comms`, `PATCH /psc/client-comms/:id`, `GET / POST /psc/client-ratings`, `PATCH /psc/client-ratings/:id/respond`.
+- `GET / POST /psc/inspector-feedback`, `GET / PATCH /psc/inspector-feedback/:id`.
+
+---
+
+## 10. Need Help or Found an Issue?
 
 * **API Documentation:** [http://localhost:5000/api/docs](http://localhost:5000/api/docs)
 * **OpenAPI Raw Spec:** `./openapi.json`

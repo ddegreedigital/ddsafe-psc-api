@@ -22,6 +22,17 @@ import { ReportsModule } from './modules/reports/reports.module';
 import { BillingModule } from './modules/billing/billing.module';
 import { AccessAuditModule } from './modules/access-audit/access-audit.module';
 import { AdminModule } from './modules/admin/admin.module';
+import { RoleAccountsModule } from './modules/role-accounts/role-accounts.module';
+import { UploadsModule } from './modules/uploads/uploads.module';
+import { InspectorFeedbackModule } from './modules/inspector-feedback/inspector-feedback.module';
+import { RecruitmentModule } from './modules/recruitment/recruitment.module';
+import { LeavesOvertimeModule } from './modules/leaves-overtime/leaves-overtime.module';
+import { WelfareModule } from './modules/welfare/welfare.module';
+import { PayrollModule } from './modules/payroll/payroll.module';
+import { FirearmsModule } from './modules/firearms/firearms.module';
+import { SlaModule } from './modules/sla/sla.module';
+import { NdpaModule } from './modules/ndpa/ndpa.module';
+import { ClientCrmModule } from './modules/client-crm/client-crm.module';
 
 @Module({
   imports: [
@@ -36,6 +47,18 @@ import { AdminModule } from './modules/admin/admin.module';
     HealthModule,
     AccessAuditModule,
     GrantsModule,
+    // Register all /psc/* sub-resource modules BEFORE any module importing PscCompanyModule (e.g. PscSosModule) so static routes match before /psc/:id
+    RoleAccountsModule,
+    UploadsModule,
+    InspectorFeedbackModule,
+    RecruitmentModule,
+    LeavesOvertimeModule,
+    WelfareModule,
+    PayrollModule,
+    FirearmsModule,
+    SlaModule,
+    NdpaModule,
+    ClientCrmModule,
     PscSosModule,
     PscCompanyModule,
     WorkforceModule,
