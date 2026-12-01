@@ -408,5 +408,83 @@ export class ContractsService {
 
     return contract;
   }
+
+  async listContractsByEstate(estateId: string): Promise<Contract[]> {
+    const merged = new Map<string, Contract>();
+    if (this.prisma?.isDbConnected) {
+      try {
+        const rows = await this.prisma.pscContract.findMany({
+          where: { estateId },
+          orderBy: { createdAt: 'desc' },
+        });
+        for (const r of rows) {
+          const mapped: Contract = {
+            id: r.id,
+            pscId: r.pscId,
+            estateId: r.estateId,
+            contractReference: r.contractReference,
+            startDate: r.startDate,
+            endDate: r.endDate,
+            requiredGuardHeadcount: r.requiredGuardHeadcount,
+            shiftPatterns: (r.shiftPatterns as string[]) || [],
+            securityPostRequirements: (r.securityPostRequirements as any[]) || [],
+            serviceLevelAgreements: (r.serviceLevelAgreements as any) || {},
+            serviceCategoryIds: (r.serviceCategoryIds as string[]) || [],
+            agreedFee: Number(r.agreedFee),
+            currency: r.currency,
+            billingMethod: r.billingMethod,
+            billingFrequency: r.billingFrequency,
+            contractStatus: r.contractStatus as ContractStatus,
+            renewalHistory: (r.renewalHistory as any[]) || [],
+            terminationReason: r.terminationReason || undefined,
+            terminatedAt: r.terminatedAt || undefined,
+            createdAt: r.createdAt,
+            updatedAt: r.updatedAt,
+          };
+          merged.set(mapped.id, mapped);
+          this.contracts.set(mapped.id, mapped);
+        }
+      } catch {
+        // Fallback
+      }
+    }
+    for (const c of this.contracts.values()) {
+      if (c.estateId === estateId && !merged.has(c.id)) {
+        merged.set(c.id, c);
+      }
+    }
+    return Array.from(merged.values());
+  }
+
+  async updateContractSlaTargets(
+    pscId: string,
+    contractId: string,
+    sla: {
+      minAttendanceRatePercent: number;
+      incidentResponseTimeMinutes: number;
+      patrolCoveragePercent: number;
+    },
+  ): Promise<Contract> {
+    const contract = await this.findById(pscId, contractId);
+    contract.serviceLevelAgreements = {
+      ...contract.serviceLevelAgreements,
+      ...sla,
+    };
+    contract.updatedAt = new Date();
+    this.contracts.set(contractId, contract);
+
+    if (this.prisma?.isDbConnected) {
+      await this.prisma.pscContract
+        .update({
+          where: { id: contractId },
+          data: {
+            serviceLevelAgreements: contract.serviceLevelAgreements as any,
+          },
+        })
+        .catch(() => {});
+    }
+
+    return contract;
+  }
 }
 
