@@ -29,6 +29,7 @@ export class WorkforceController {
   @Roles(
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
+    UserRole.HR_MANAGER,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -72,6 +73,7 @@ export class WorkforceController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.HR_MANAGER,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -96,6 +98,7 @@ export class WorkforceController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.HR_MANAGER,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -117,6 +120,7 @@ export class WorkforceController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.HR_MANAGER,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -137,6 +141,7 @@ export class WorkforceController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.HR_MANAGER,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -157,6 +162,7 @@ export class WorkforceController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.HR_MANAGER,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -178,6 +184,7 @@ export class WorkforceController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.HR_MANAGER,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -198,6 +205,7 @@ export class WorkforceController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.HR_MANAGER,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   async addScorecard(

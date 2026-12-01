@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Param,
@@ -30,9 +31,11 @@ import { UserRole } from '../../../common/enums/role.enum';
 import { AuthRateLimitGuard } from '../../../common/guards/auth-rate-limit.guard';
 import { RolesGuard } from '../../../common/guards/roles.guard';
 import {
+  ChangePasswordDto,
   ForgotPasswordDto,
   InvitePscUserDto,
   LoginDto,
+  LogoutDto,
   RefreshTokenDto,
   ResetPasswordDto,
   SetupPasswordDto,
@@ -143,13 +146,55 @@ export class AuthController {
   }
 
   @RequireAuth()
+  @ApiBearerAuth()
+  @Post('change-password')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Change password for authenticated user',
+    description:
+      'Validates currentPassword and newPassword (12-128 chars). Updates local hash for staging/unlinked users or verifies credentials via Identity Service and dispatches password reset for RS256-linked accounts, revoking active tokens.',
+  })
+  async changePassword(
+    @CurrentUser() user: CurrentUserPayload,
+    @Headers('authorization') authHeader: string | undefined,
+    @Body() dto: ChangePasswordDto,
+  ) {
+    const rawToken = authHeader?.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : undefined;
+    const result = await this.authService.changePassword(user, rawToken, dto);
+    return new ApiResponseDto(result, 'Password change processed successfully');
+  }
+
+  @RequireAuth()
+  @ApiBearerAuth()
+  @Post('logout')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Logout authenticated session and revoke access/refresh tokens',
+    description:
+      'Records token JTI/digest in PscRevokedToken and optionally invalidates all prior sessions when allDevices is true.',
+  })
+  async logout(
+    @CurrentUser() user: CurrentUserPayload,
+    @Headers('authorization') authHeader: string | undefined,
+    @Body() dto: LogoutDto,
+  ) {
+    const rawToken = authHeader?.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : undefined;
+    const result = await this.authService.logout(user, rawToken, dto ?? {});
+    return new ApiResponseDto(result, 'Logged out successfully');
+  }
+
+  @RequireAuth()
   @UseGuards(RolesGuard)
-  @Roles(UserRole.PSC_SUPER_ADMIN)
+  @Roles(UserRole.PSC_SUPER_ADMIN, UserRole.PSC_ADMIN)
   @ApiBearerAuth()
   @Post('users')
   @ApiOperation({
     summary:
-      'Invite a PSC team member (e.g. SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN) — requires PSC_SUPER_ADMIN',
+      'Invite a PSC team member (SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN, INSPECTOR, HR_MANAGER, FINANCE_MANAGER, ESTATE_ADMIN)',
   })
   async inviteUser(
     @CurrentUser() user: CurrentUserPayload,

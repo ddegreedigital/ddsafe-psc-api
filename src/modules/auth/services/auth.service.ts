@@ -19,9 +19,11 @@ import { PrismaService } from '../../../common/prisma/prisma.service';
 import { UserRole } from '../../../common/enums/role.enum';
 import {
   ALLOWED_PSC_USER_ROLES,
+  ChangePasswordDto,
   ForgotPasswordDto,
   InvitePscUserDto,
   LoginDto,
+  LogoutDto,
   RefreshTokenDto,
   ResetPasswordDto,
   SetupPasswordDto,
@@ -48,6 +50,10 @@ export interface PscUserRecord {
   passwordHash?: string;
   jobTitle: string;
   role: UserRole;
+  estateId?: string;
+  assignedSiteIds?: string[];
+  department?: string;
+  passwordChangedAt?: Date;
   isActive: boolean;
   termsAccepted: boolean;
   privacyPolicyAccepted: boolean;
@@ -61,9 +67,18 @@ export interface PlatformAdminRecord {
   email: string;
   fullName: string;
   passwordHash?: string;
+  passwordChangedAt?: Date;
   isActive: boolean;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface RevokedTokenRecord {
+  tokenKey: string;
+  jti?: string;
+  userId: string;
+  expiresAt: Date;
+  reason: string;
 }
 
 export type PublicPscUser = Omit<PscUserRecord, 'passwordHash'>;
@@ -79,6 +94,8 @@ export class AuthService {
   private readonly testMemoryPlatformAdmins: Map<string, PlatformAdminRecord> =
     new Map();
   private readonly consumedRefreshTokenJtis: Set<string> = new Set();
+  private readonly revokedTokens: Map<string, RevokedTokenRecord> = new Map();
+  private readonly passwordCutoffByUserId: Map<string, Date> = new Map();
   private readonly isTestEnv: boolean;
 
   constructor(
@@ -333,13 +350,17 @@ export class AuthService {
     }
 
     const expiresIn = 3600;
+    const isEstateAdminRole = localPscUser.role === UserRole.ESTATE_ADMIN;
     const accessToken = this.identityClient.signLocalToken(
       {
         sub: localPscUser.id,
         email: localPscUser.email,
-        aud: this.identityClient.productAudience,
-        ptype: 'PSC_USER',
+        aud: isEstateAdminRole
+          ? this.identityClient.estateAudience
+          : this.identityClient.productAudience,
+        ptype: isEstateAdminRole ? 'ESTATE_ADMIN' : 'PSC_USER',
         pscId: localPscUser.pscId,
+        ...(localPscUser.estateId ? { estateId: localPscUser.estateId } : {}),
         role: localPscUser.role,
         roles: [localPscUser.role],
         type: 'access',
@@ -350,9 +371,12 @@ export class AuthService {
       {
         sub: localPscUser.id,
         email: localPscUser.email,
-        aud: this.identityClient.productAudience,
-        ptype: 'PSC_USER',
+        aud: isEstateAdminRole
+          ? this.identityClient.estateAudience
+          : this.identityClient.productAudience,
+        ptype: isEstateAdminRole ? 'ESTATE_ADMIN' : 'PSC_USER',
         pscId: localPscUser.pscId,
+        ...(localPscUser.estateId ? { estateId: localPscUser.estateId } : {}),
         role: localPscUser.role,
         roles: [localPscUser.role],
         type: 'refresh',
@@ -381,6 +405,7 @@ export class AuthService {
         'refresh',
         this.identityClient.allowedGuardAudiences,
       );
+      await this.assertTokenNotRevoked(dto.refreshToken, payload);
       if (!payload.jti || this.consumedRefreshTokenJtis.has(payload.jti)) {
         throw new UnauthorizedException(
           'Refresh token has already been used or revoked',
@@ -435,6 +460,7 @@ export class AuthService {
       };
     }
 
+    await this.assertTokenNotRevoked(dto.refreshToken);
     const tokens = await this.identityClient.refresh(dto.refreshToken);
     return {
       ...tokens,
@@ -456,6 +482,350 @@ export class AuthService {
 
   async resetPassword(dto: ResetPasswordDto) {
     return this.identityClient.resetPassword(dto);
+  }
+
+  private hashTokenKey(rawToken: string): string {
+    return crypto.createHash('sha256').update(rawToken).digest('hex');
+  }
+
+  private decodeUnsafeJwtMeta(
+    rawToken: string,
+  ): { jti?: string; exp?: number; sub?: string } {
+    try {
+      const parts = rawToken.split('.');
+      if (parts.length !== 3) return {};
+      return JSON.parse(
+        Buffer.from(parts[1], 'base64url').toString('utf8'),
+      ) as { jti?: string; exp?: number; sub?: string };
+    } catch {
+      return {};
+    }
+  }
+
+  async revokeToken(params: {
+    rawToken: string;
+    jti?: string;
+    userId: string;
+    expiresAt?: Date;
+    reason: string;
+  }): Promise<void> {
+    const tokenKey = params.jti || this.hashTokenKey(params.rawToken);
+    const expiresAt =
+      params.expiresAt || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const record: RevokedTokenRecord = {
+      tokenKey,
+      jti: params.jti,
+      userId: params.userId,
+      expiresAt,
+      reason: params.reason,
+    };
+    this.revokedTokens.set(tokenKey, record);
+
+    const shaKey = this.hashTokenKey(params.rawToken);
+    if (shaKey !== tokenKey) {
+      this.revokedTokens.set(shaKey, { ...record, tokenKey: shaKey });
+    }
+
+    if (this.prisma.isDbConnected) {
+      try {
+        await this.prisma.pscRevokedToken.upsert({
+          where: { tokenKey },
+          update: { reason: params.reason, expiresAt },
+          create: {
+            tokenKey,
+            jti: params.jti ?? null,
+            userId: params.userId,
+            expiresAt,
+            reason: params.reason,
+          },
+        });
+      } catch {
+        // Fallback to in-memory denylist
+      }
+    }
+  }
+
+  async assertTokenNotRevoked(
+    rawToken: string,
+    payload?: DecodedJwtPayload,
+  ): Promise<void> {
+    const shaKey = this.hashTokenKey(rawToken);
+    const candidateKeys = payload?.jti ? [payload.jti, shaKey] : [shaKey];
+
+    for (const key of candidateKeys) {
+      if (this.revokedTokens.has(key)) {
+        throw new UnauthorizedException('Token has been revoked');
+      }
+    }
+
+    if (this.prisma.isDbConnected) {
+      try {
+        const dbRevoked = await this.prisma.pscRevokedToken.findFirst({
+          where: { tokenKey: { in: candidateKeys } },
+        });
+        if (dbRevoked) {
+          throw new UnauthorizedException('Token has been revoked');
+        }
+      } catch (err) {
+        if (err instanceof UnauthorizedException) throw err;
+      }
+    }
+
+    if (payload && typeof payload.iat === 'number') {
+      const sub = payload.sub;
+      let cutoff: Date | undefined = sub
+        ? this.passwordCutoffByUserId.get(sub)
+        : undefined;
+
+      if (!cutoff && sub) {
+        try {
+          const pscUser =
+            (await this.findById(sub)) || (await this.findByIdentityId(sub));
+          if (pscUser?.passwordChangedAt) {
+            cutoff = pscUser.passwordChangedAt;
+          } else {
+            const admin = await this.findPlatformAdminById(sub);
+            if (admin?.passwordChangedAt) {
+              cutoff = admin.passwordChangedAt;
+            }
+          }
+        } catch {
+          // Ignore transient DB lookup failures during token cutoff check
+        }
+      }
+
+      if (cutoff && payload.iat < Math.floor(cutoff.getTime() / 1000)) {
+        throw new UnauthorizedException(
+          'Session invalidated after password change or global logout',
+        );
+      }
+    }
+  }
+
+  private async markPasswordCutoff(
+    userId: string,
+    principalType: CurrentUserPayload['principalType'],
+    now: Date,
+  ): Promise<void> {
+    this.passwordCutoffByUserId.set(userId, now);
+
+    if (principalType === 'PLATFORM_ADMIN') {
+      const memAdmin = this.testMemoryPlatformAdmins.get(userId);
+      if (memAdmin) {
+        memAdmin.passwordChangedAt = now;
+        memAdmin.updatedAt = now;
+      }
+      if (this.prisma.isDbConnected) {
+        await this.prisma.pscPlatformAdmin
+          .update({
+            where: { id: userId },
+            data: { passwordChangedAt: now } as any,
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+
+    const memUser = this.testMemoryUsers.get(userId);
+    if (memUser) {
+      memUser.passwordChangedAt = now;
+      memUser.updatedAt = now;
+    }
+    if (this.prisma.isDbConnected) {
+      await this.prisma.pscUser
+        .update({
+          where: { id: userId },
+          data: { passwordChangedAt: now },
+        })
+        .catch(() => {});
+    }
+  }
+
+  async changePassword(
+    currentUser: CurrentUserPayload,
+    rawAccessToken: string | undefined,
+    dto: ChangePasswordDto,
+  ) {
+    if (dto.newPassword === dto.currentPassword) {
+      throw new BadRequestException(
+        'New password must be different from current password',
+      );
+    }
+
+    const now = new Date();
+    const tokenMeta = rawAccessToken
+      ? this.decodeUnsafeJwtMeta(rawAccessToken)
+      : {};
+
+    const revokeCurrent = async () => {
+      if (rawAccessToken) {
+        await this.revokeToken({
+          rawToken: rawAccessToken,
+          jti: tokenMeta.jti,
+          userId: currentUser.id,
+          expiresAt: tokenMeta.exp
+            ? new Date(tokenMeta.exp * 1000)
+            : undefined,
+          reason: 'PASSWORD_CHANGE',
+        });
+      }
+    };
+
+    if (currentUser.principalType === 'PLATFORM_ADMIN') {
+      const admin = await this.findPlatformAdminById(currentUser.id);
+      if (!admin) {
+        throw new NotFoundException('Platform admin account not found');
+      }
+
+      if (!admin.identityId && admin.passwordHash) {
+        const valid = await this.identityClient.verifyPasswordAsync(
+          dto.currentPassword,
+          admin.passwordHash,
+        );
+        if (!valid) {
+          throw new UnauthorizedException('Current password is incorrect');
+        }
+        const newHash = await this.identityClient.hashPasswordAsync(
+          dto.newPassword,
+        );
+        admin.passwordHash = newHash;
+        admin.passwordChangedAt = now;
+        admin.updatedAt = now;
+        if (this.useMemoryStore) {
+          this.testMemoryPlatformAdmins.set(admin.id, admin);
+        }
+        if (this.prisma.isDbConnected) {
+          await this.prisma.pscPlatformAdmin.update({
+            where: { id: admin.id },
+            data: { passwordHash: newHash },
+          });
+        }
+        await this.markPasswordCutoff(admin.id, 'PLATFORM_ADMIN', now);
+        await revokeCurrent();
+        return {
+          status: 'password_changed',
+          authProvider: 'local-staging-fallback',
+          reauthenticationRequired: true,
+        };
+      }
+
+      // Identity-Service linked: verify current password via login then trigger forgot-password reset flow
+      await this.identityClient.login(
+        admin.email,
+        dto.currentPassword,
+        this.identityClient.hubAudience,
+      );
+      await this.identityClient.forgotPassword(admin.email);
+      await this.markPasswordCutoff(admin.id, 'PLATFORM_ADMIN', now);
+      await revokeCurrent();
+      return {
+        status: 'password_reset_dispatched',
+        authProvider: 'ddsafe-identity-service',
+        reauthenticationRequired: true,
+      };
+    }
+
+    const pscUser = await this.findById(currentUser.id);
+    if (pscUser && !pscUser.identityId && pscUser.passwordHash) {
+      const valid = await this.identityClient.verifyPasswordAsync(
+        dto.currentPassword,
+        pscUser.passwordHash,
+      );
+      if (!valid) {
+        throw new UnauthorizedException('Current password is incorrect');
+      }
+      const newHash = await this.identityClient.hashPasswordAsync(
+        dto.newPassword,
+      );
+      pscUser.passwordHash = newHash;
+      pscUser.passwordChangedAt = now;
+      pscUser.updatedAt = now;
+      if (this.useMemoryStore) {
+        this.testMemoryUsers.set(pscUser.id, pscUser);
+      }
+      if (this.prisma.isDbConnected) {
+        await this.prisma.pscUser.update({
+          where: { id: pscUser.id },
+          data: { passwordHash: newHash, passwordChangedAt: now },
+        });
+      }
+      await this.markPasswordCutoff(pscUser.id, currentUser.principalType, now);
+      await revokeCurrent();
+      return {
+        status: 'password_changed',
+        authProvider: 'local-staging-fallback',
+        reauthenticationRequired: true,
+      };
+    }
+
+    const targetProduct =
+      currentUser.principalType === 'ESTATE_ADMIN'
+        ? this.identityClient.estateAudience
+        : this.identityClient.productAudience;
+
+    await this.identityClient.login(
+      currentUser.email,
+      dto.currentPassword,
+      targetProduct,
+    );
+    await this.identityClient.forgotPassword(currentUser.email);
+    await this.markPasswordCutoff(currentUser.id, currentUser.principalType, now);
+    await revokeCurrent();
+    return {
+      status: 'password_reset_dispatched',
+      authProvider: 'ddsafe-identity-service',
+      reauthenticationRequired: true,
+    };
+  }
+
+  async logout(
+    currentUser: CurrentUserPayload,
+    rawAccessToken: string | undefined,
+    dto: LogoutDto,
+  ) {
+    const tokenMeta = rawAccessToken
+      ? this.decodeUnsafeJwtMeta(rawAccessToken)
+      : {};
+
+    if (rawAccessToken) {
+      await this.revokeToken({
+        rawToken: rawAccessToken,
+        jti: tokenMeta.jti,
+        userId: currentUser.id,
+        expiresAt: tokenMeta.exp ? new Date(tokenMeta.exp * 1000) : undefined,
+        reason: dto.allDevices ? 'LOGOUT_ALL_DEVICES' : 'LOGOUT',
+      });
+    }
+
+    if (dto.refreshToken) {
+      const refreshMeta = this.decodeUnsafeJwtMeta(dto.refreshToken);
+      if (refreshMeta.jti) {
+        this.consumedRefreshTokenJtis.add(refreshMeta.jti);
+      }
+      await this.revokeToken({
+        rawToken: dto.refreshToken,
+        jti: refreshMeta.jti,
+        userId: currentUser.id,
+        expiresAt: refreshMeta.exp
+          ? new Date(refreshMeta.exp * 1000)
+          : undefined,
+        reason: 'LOGOUT_REFRESH',
+      });
+    }
+
+    if (dto.allDevices) {
+      await this.markPasswordCutoff(
+        currentUser.id,
+        currentUser.principalType,
+        new Date(),
+      );
+    }
+
+    return {
+      loggedOut: true,
+      allDevices: Boolean(dto.allDevices),
+      revokedAt: new Date().toISOString(),
+    };
   }
 
   async getProfile(currentUser: CurrentUserPayload) {
@@ -682,7 +1052,7 @@ export class AuthService {
   }
 
   /**
-   * Invites an additional PSC team member (e.g. SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN):
+   * Invites an additional PSC team member (e.g. SUPREME_GUARD, PSC_ADMIN, INSPECTOR, HR_MANAGER, FINANCE_MANAGER, ESTATE_ADMIN):
    * validates role & cross-table email uniqueness, persists to DB, then triggers onboarding.
    */
   async inviteUser(pscId: string, dto: InvitePscUserDto) {
@@ -690,7 +1060,13 @@ export class AuthService {
       !(ALLOWED_PSC_USER_ROLES as readonly string[]).includes(dto.role)
     ) {
       throw new BadRequestException(
-        'role must be one of PSC_SUPER_ADMIN, SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN',
+        'role must be one of PSC_SUPER_ADMIN, SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN, INSPECTOR, HR_MANAGER, FINANCE_MANAGER, ESTATE_ADMIN',
+      );
+    }
+
+    if (dto.role === UserRole.ESTATE_ADMIN && !dto.estateId?.trim()) {
+      throw new BadRequestException(
+        'estateId is required when inviting a user with role ESTATE_ADMIN',
       );
     }
 
@@ -711,6 +1087,9 @@ export class AuthService {
       passwordHash,
       jobTitle: dto.jobTitle,
       role: dto.role,
+      estateId: dto.estateId?.trim() || undefined,
+      assignedSiteIds: dto.assignedSiteIds || [],
+      department: dto.department?.trim() || undefined,
       isActive: true,
       termsAccepted: true,
       privacyPolicyAccepted: true,
@@ -730,7 +1109,10 @@ export class AuthService {
             phone: record.phone,
             passwordHash: record.passwordHash ?? null,
             jobTitle: record.jobTitle,
-            role: dto.role,
+            role: dto.role as any,
+            estateId: record.estateId ?? null,
+            assignedSiteIds: (record.assignedSiteIds ?? []) as any,
+            department: record.department ?? null,
             isActive: true,
             termsAccepted: true,
             privacyPolicyAccepted: true,
@@ -767,6 +1149,84 @@ export class AuthService {
     }
 
     return [];
+  }
+
+  async listUsersByRole(
+    pscId: string,
+    role: UserRole,
+  ): Promise<PublicPscUser[]> {
+    if (this.prisma.isDbConnected) {
+      const rows = await this.prisma.pscUser.findMany({
+        where: { pscId, role: role as any },
+        orderBy: { createdAt: 'asc' },
+      });
+      return rows.map((r) => this.sanitizeUser(this.mapFromDb(r)));
+    }
+
+    if (this.useMemoryStore) {
+      return Array.from(this.testMemoryUsers.values())
+        .filter((u) => u.pscId === pscId && u.role === role)
+        .map((u) => this.sanitizeUser(u));
+    }
+
+    return [];
+  }
+
+  async updateUserRoleAccount(
+    pscId: string,
+    userId: string,
+    expectedRole: UserRole,
+    patch: {
+      fullName?: string;
+      phone?: string;
+      jobTitle?: string;
+      assignedSiteIds?: string[];
+      department?: string;
+      isActive?: boolean;
+    },
+  ): Promise<PublicPscUser> {
+    const existing = await this.findById(userId);
+    if (!existing || existing.pscId !== pscId || existing.role !== expectedRole) {
+      throw new NotFoundException(
+        `${expectedRole} user ${userId} not found in this PSC tenant`,
+      );
+    }
+
+    if (this.prisma.isDbConnected) {
+      const updated = await this.prisma.pscUser.update({
+        where: { id: userId },
+        data: {
+          ...(patch.fullName !== undefined ? { fullName: patch.fullName } : {}),
+          ...(patch.phone !== undefined ? { phone: patch.phone } : {}),
+          ...(patch.jobTitle !== undefined ? { jobTitle: patch.jobTitle } : {}),
+          ...(patch.assignedSiteIds !== undefined
+            ? { assignedSiteIds: patch.assignedSiteIds as any }
+            : {}),
+          ...(patch.department !== undefined
+            ? { department: patch.department }
+            : {}),
+          ...(patch.isActive !== undefined ? { isActive: patch.isActive } : {}),
+        },
+      });
+      return this.sanitizeUser(this.mapFromDb(updated));
+    }
+
+    const updatedRecord: PscUserRecord = {
+      ...existing,
+      ...(patch.fullName !== undefined ? { fullName: patch.fullName } : {}),
+      ...(patch.phone !== undefined ? { phone: patch.phone } : {}),
+      ...(patch.jobTitle !== undefined ? { jobTitle: patch.jobTitle } : {}),
+      ...(patch.assignedSiteIds !== undefined
+        ? { assignedSiteIds: patch.assignedSiteIds }
+        : {}),
+      ...(patch.department !== undefined
+        ? { department: patch.department }
+        : {}),
+      ...(patch.isActive !== undefined ? { isActive: patch.isActive } : {}),
+      updatedAt: new Date(),
+    };
+    this.testMemoryUsers.set(userId, updatedRecord);
+    return this.sanitizeUser(updatedRecord);
   }
 
   /**
@@ -815,24 +1275,43 @@ export class AuthService {
           'Principal type mismatch for estate token',
         );
       }
-      if (!email || !this.estateAdminResolver) {
+      if (!email) {
         throw new UnauthorizedException(
           'Estate Admin identity could not be resolved',
         );
       }
-      const estateAdmin = await this.estateAdminResolver.resolveByEmail(email);
-      if (!estateAdmin) {
-        throw new UnauthorizedException(
-          'Authenticated identity is not an authorized Estate Admin',
-        );
+      const estateAdmin = this.estateAdminResolver
+        ? await this.estateAdminResolver.resolveByEmail(email)
+        : null;
+      if (estateAdmin) {
+        return {
+          id: estateAdmin.id,
+          email: estateAdmin.email,
+          principalType: 'ESTATE_ADMIN',
+          estateId: estateAdmin.estateId,
+          roles: [UserRole.ESTATE_ADMIN],
+        };
       }
-      return {
-        id: estateAdmin.id,
-        email: estateAdmin.email,
-        principalType: 'ESTATE_ADMIN',
-        estateId: estateAdmin.estateId,
-        roles: [UserRole.ESTATE_ADMIN],
-      };
+      const invitedEstateAdmin = await this.findByEmail(email);
+      if (
+        invitedEstateAdmin &&
+        invitedEstateAdmin.role === UserRole.ESTATE_ADMIN
+      ) {
+        if (!invitedEstateAdmin.isActive) {
+          throw new ForbiddenException('Estate Admin account is deactivated');
+        }
+        return {
+          id: invitedEstateAdmin.id,
+          email: invitedEstateAdmin.email,
+          principalType: 'ESTATE_ADMIN',
+          pscId: invitedEstateAdmin.pscId,
+          estateId: invitedEstateAdmin.estateId,
+          roles: [UserRole.ESTATE_ADMIN],
+        };
+      }
+      throw new UnauthorizedException(
+        'Authenticated identity is not an authorized Estate Admin',
+      );
     }
 
     const isHubToken =
@@ -883,6 +1362,17 @@ export class AuthService {
     const pscUser = await this.resolveOrLinkPscUser(payload, email);
     if (!pscUser.isActive) {
       throw new ForbiddenException('PSC user account is deactivated');
+    }
+
+    if (pscUser.role === UserRole.ESTATE_ADMIN) {
+      return {
+        id: pscUser.id,
+        email: pscUser.email,
+        principalType: 'ESTATE_ADMIN',
+        pscId: pscUser.pscId,
+        estateId: pscUser.estateId,
+        roles: [UserRole.ESTATE_ADMIN],
+      };
     }
 
     return {
@@ -1107,6 +1597,10 @@ export class AuthService {
     passwordHash: string | null;
     jobTitle: string;
     role: string;
+    estateId?: string | null;
+    assignedSiteIds?: unknown;
+    department?: string | null;
+    passwordChangedAt?: Date | null;
     isActive: boolean;
     termsAccepted: boolean;
     privacyPolicyAccepted: boolean;
@@ -1123,6 +1617,12 @@ export class AuthService {
       passwordHash: row.passwordHash || undefined,
       jobTitle: row.jobTitle,
       role: row.role as UserRole,
+      estateId: row.estateId || undefined,
+      assignedSiteIds: Array.isArray(row.assignedSiteIds)
+        ? (row.assignedSiteIds as string[])
+        : undefined,
+      department: row.department || undefined,
+      passwordChangedAt: row.passwordChangedAt || undefined,
       isActive: row.isActive,
       termsAccepted: row.termsAccepted,
       privacyPolicyAccepted: row.privacyPolicyAccepted,
