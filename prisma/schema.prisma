@@ -490,6 +490,50 @@ enum PscRole {
   SUPREME_GUARD
   PSC_ADMIN
   PSC_BILLING_ADMIN
+  INSPECTOR
+  HR_MANAGER
+  FINANCE_MANAGER
+  ESTATE_ADMIN
+}
+
+enum PscCandidateStage {
+  APPLIED
+  SCREENING
+  PHYSICAL_APTITUDE
+  INTERVIEW
+  VETTING_NIN
+  GUARANTOR_CHECK
+  MEDICAL_CLEARANCE
+  OFFERED
+  HIRED
+  REJECTED
+  WITHDRAWN
+}
+
+enum PscLeaveType {
+  ANNUAL
+  SICK
+  COMPASSIONATE
+  MATERNITY
+  PATERNITY
+  UNPAID
+  STUDY
+}
+
+enum PscApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum PscPayrollRunStatus {
+  DRAFT
+  CALCULATED
+  PENDING_APPROVAL
+  APPROVED
+  PAID
+  CANCELLED
 }
 
 enum PscVerificationStatus {
@@ -2186,6 +2230,10 @@ model PscUser {
   passwordHash          String?
   jobTitle              String
   role                  PscRole     @default(PSC_SUPER_ADMIN)
+  estateId              String?
+  assignedSiteIds       Json?       @default("[]")
+  department            String?
+  passwordChangedAt     DateTime?
   isActive              Boolean     @default(true)
   termsAccepted         Boolean     @default(true)
   privacyPolicyAccepted Boolean     @default(true)
@@ -2194,6 +2242,7 @@ model PscUser {
 
   psc                   PscCompany  @relation(fields: [pscId], references: [id], onDelete: Cascade)
   @@index([pscId])
+  @@index([pscId, role])
 }
 
 model PscPlatformAdmin {
@@ -2242,6 +2291,17 @@ model PscGuard {
   guarantorEmail            String?
   guarantorAddress          String?
   guarantorRelationship     String?
+  basicSalary               Decimal?            @default(0)
+  housingAllowance          Decimal?            @default(0)
+  transportAllowance        Decimal?            @default(0)
+  otherAllowances           Decimal?            @default(0)
+  bankName                  String?
+  bankCode                  String?
+  accountNumber             String?
+  accountName               String?
+  pfaName                   String?
+  rsaPin                    String?
+  taxId                     String?
   equipmentIssued           Json?               @default("[]")
   trainingRecords           Json?               @default("[]")
   performanceScorecards     Json?               @default("[]")
@@ -2451,5 +2511,552 @@ model PscAccessAuditLog {
   estate              Estate          @relation(fields: [estateId], references: [id], onDelete: Restrict)
   @@index([estateId, createdAt])
   @@index([pscId, createdAt])
+}
+
+model PscRevokedToken {
+  id        String   @id @default(uuid())
+  tokenKey  String   @unique
+  jti       String?
+  userId    String
+  expiresAt DateTime
+  reason    String
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PscMediaAsset {
+  id               String   @id @default(uuid())
+  pscId            String?
+  uploadedByUserId String?
+  category         String
+  originalName     String
+  mimeType         String
+  sizeBytes        Int
+  storageKey       String   @unique
+  url              String
+  sha256Hash       String
+  createdAt        DateTime @default(now())
+
+  @@index([pscId, category])
+}
+
+model PscInspectorFeedback {
+  id                  String    @id @default(uuid())
+  pscId               String
+  inspectorId         String
+  inspectorName       String
+  estateId            String
+  siteId              String?
+  guardId             String?
+  visitDate           DateTime
+  turnoutScore        Int
+  alertnessScore      Int
+  postComplianceScore Int
+  observations        String
+  recommendations     String?
+  managementRemarks   String?
+  evidencePhotoUrls   Json      @default("[]")
+  requiresFollowUp    Boolean   @default(false)
+  status              String    @default("SUBMITTED")
+  resolvedBy          String?
+  resolvedAt          DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([pscId, estateId])
+  @@index([pscId, status])
+}
+
+model PscCandidate {
+  id               String            @id @default(uuid())
+  pscId            String
+  firstName        String
+  lastName         String
+  email            String?
+  phone            String
+  address          String
+  dateOfBirth      DateTime?
+  gender           String?
+  stateOfOrigin    String?
+  ninNumber        String?
+  ninVerified      Boolean           @default(false)
+  appliedPosition  String
+  source           String?
+  stage            PscCandidateStage @default(APPLIED)
+  cvDocumentUrl    String?
+  certificateUrls  Json              @default("[]")
+  interviewScore   Float?
+  medicalFitStatus String?
+  guarantorDetails Json?
+  stageHistory     Json              @default("[]")
+  rejectionReason  String?
+  convertedGuardId String?           @unique
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([pscId, stage])
+}
+
+model PscLeaveRequest {
+  id                    String            @id @default(uuid())
+  pscId                 String
+  guardId               String
+  leaveType             PscLeaveType
+  startDate             DateTime
+  endDate               DateTime
+  totalDays             Int
+  isPaid                Boolean           @default(true)
+  reason                String
+  supportingDocumentUrl String?
+  status                PscApprovalStatus @default(PENDING)
+  reviewedByUserId      String?
+  reviewNotes           String?
+  reviewedAt            DateTime?
+  conflictingShiftIds   Json              @default("[]")
+  createdAt             DateTime          @default(now())
+  updatedAt             DateTime          @updatedAt
+
+  @@index([pscId, guardId, status])
+}
+
+model PscOvertimeRequest {
+  id               String            @id @default(uuid())
+  pscId            String
+  guardId          String
+  estateId         String
+  siteId           String?
+  rosterShiftId    String?
+  workDate         DateTime
+  hoursWorked      Decimal
+  rateMultiplier   Decimal           @default(1.5)
+  hourlyBaseRate   Decimal
+  calculatedAmount Decimal
+  reason           String
+  status           PscApprovalStatus @default(PENDING)
+  approvedByUserId String?
+  approvedAt       DateTime?
+  reviewNotes      String?
+  payrollRunId     String?
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+
+  @@index([pscId, guardId, status])
+  @@index([pscId, payrollRunId])
+}
+
+model PscPayrollRun {
+  id                    String              @id @default(uuid())
+  pscId                 String
+  period                String
+  status                PscPayrollRunStatus @default(DRAFT)
+  headcount             Int                 @default(0)
+  totalGross            Decimal             @default(0)
+  totalOvertime         Decimal             @default(0)
+  totalDeductions       Decimal             @default(0)
+  totalEmployeePension  Decimal             @default(0)
+  totalEmployerPension  Decimal             @default(0)
+  totalPaye             Decimal             @default(0)
+  totalNetPay           Decimal             @default(0)
+  calculatedAt          DateTime?
+  approvedByUserId      String?
+  approvedAt            DateTime?
+  paidAt                DateTime?
+  paymentBatchRef       String?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  @@unique([pscId, period])
+  @@index([pscId, status])
+}
+
+model PscPayslip {
+  id                 String   @id @default(uuid())
+  payrollRunId       String
+  pscId              String
+  guardId            String
+  guardName          String
+  employeeRef        String
+  period             String
+  daysWorked         Int
+  unpaidLeaveDays    Int      @default(0)
+  basicSalary        Decimal
+  housingAllowance   Decimal  @default(0)
+  transportAllowance Decimal  @default(0)
+  otherAllowances    Decimal  @default(0)
+  overtimeHours      Decimal  @default(0)
+  overtimePay        Decimal  @default(0)
+  bonusAmount        Decimal  @default(0)
+  grossPay           Decimal
+  employeePension    Decimal
+  employerPension    Decimal
+  nhfDeduction       Decimal  @default(0)
+  taxableIncome      Decimal
+  payeTax            Decimal
+  otherDeductions    Decimal  @default(0)
+  netPay             Decimal
+  bankName           String
+  bankCode           String?
+  accountNumber      String
+  accountName        String
+  pfaName            String?
+  rsaPin             String?
+  taxId              String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@unique([payrollRunId, guardId])
+  @@index([pscId, period])
+}
+
+model PscStatutoryLedgerEntry {
+  id                  String    @id @default(uuid())
+  pscId               String
+  payrollRunId        String
+  period              String
+  ledgerType          String
+  authorityOrPfaName  String
+  employeeAmount      Decimal   @default(0)
+  employerAmount      Decimal   @default(0)
+  totalAmount         Decimal
+  remittanceStatus    String    @default("PENDING")
+  remittanceReference String?
+  receiptDocumentUrl  String?
+  remittedAt          DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([pscId, ledgerType, period])
+}
+
+model PscFirearm {
+  id                      String    @id @default(uuid())
+  pscId                   String
+  serialNumber            String
+  make                    String
+  model                   String
+  weaponType              String
+  calibre                 String
+  permitNumber            String
+  issuingAuthority        String    @default("NPF / NSCDC")
+  permitExpiryDate        DateTime
+  certificateUrl          String?
+  armoryLocation          String
+  status                  String    @default("IN_ARMORY")
+  currentCustodianGuardId String?
+  currentEstateId         String?
+  lastInspectionDate      DateTime?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  @@unique([pscId, serialNumber])
+  @@index([pscId, status])
+}
+
+model PscFirearmCustodyLog {
+  id                 String   @id @default(uuid())
+  pscId              String
+  firearmId          String
+  guardId            String
+  estateId           String
+  siteId             String?
+  action             String
+  roundsIssued       Int      @default(0)
+  roundsReturned     Int?
+  roundsExpended     Int?
+  conditionOnAction  String
+  authorizedByUserId String
+  notes              String?
+  occurredAt         DateTime @default(now())
+
+  @@index([pscId, firearmId, occurredAt])
+}
+
+model PscAmmunitionStock {
+  id                String   @id @default(uuid())
+  pscId             String
+  calibre           String
+  armoryLocation    String
+  quantityAvailable Int      @default(0)
+  reorderThreshold  Int      @default(50)
+  lotNumber         String?
+  updatedAt         DateTime @updatedAt
+
+  @@unique([pscId, calibre, armoryLocation])
+}
+
+model PscAmmunitionMovement {
+  id                 String   @id @default(uuid())
+  pscId              String
+  stockId            String
+  movementType       String
+  quantityDelta      Int
+  balanceAfter       Int
+  referenceFirearmId String?
+  performedByUserId  String
+  notes              String?
+  createdAt          DateTime @default(now())
+
+  @@index([pscId, stockId])
+}
+
+model PscFirearmInspection {
+  id                    String    @id @default(uuid())
+  pscId                 String
+  firearmId             String
+  inspectorUserId       String
+  inspectionDate        DateTime
+  condition             String
+  serialVerified        Boolean
+  safetyMechanismPassed Boolean
+  barrelClearPassed     Boolean
+  findings              String
+  evidencePhotoUrls     Json      @default("[]")
+  nextInspectionDue     DateTime?
+  createdAt             DateTime  @default(now())
+
+  @@index([pscId, firearmId])
+}
+
+model PscMedicalIncident {
+  id                   String   @id @default(uuid())
+  pscId                String
+  guardId              String
+  estateId             String?
+  siteId               String?
+  occurredAt           DateTime
+  injuryOrCondition    String
+  severity             String
+  isDutyRelated        Boolean  @default(true)
+  facilityName         String?
+  treatmentSummary     String
+  daysOffRecommended   Int      @default(0)
+  fitnessToReturn      String   @default("UNFIT_ON_RECOVERY")
+  hmoOrInsuranceStatus String   @default("NOT_FILED")
+  medicalCostAmount    Decimal  @default(0)
+  documentUrl          String?
+  evidencePhotoUrls    Json     @default("[]")
+  status               String   @default("OPEN")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([pscId, guardId, status])
+}
+
+model PscWelfareComplaint {
+  id                String    @id @default(uuid())
+  pscId             String
+  guardId           String?
+  isAnonymous       Boolean   @default(false)
+  category          String
+  priority          String    @default("MEDIUM")
+  subject           String
+  description       String
+  evidencePhotoUrls Json      @default("[]")
+  status            String    @default("OPEN")
+  assignedToUserId  String?
+  resolutionNotes   String?
+  resolvedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([pscId, status])
+}
+
+model PscClientOrganization {
+  id                   String   @id @default(uuid())
+  pscId                String
+  organizationName     String
+  tradingName          String?
+  clientType           String
+  rcOrTinNumber        String?
+  primaryContactName   String
+  primaryContactEmail  String
+  primaryContactPhone  String
+  billingAddress       String
+  city                 String
+  state                String
+  logoUrl              String?
+  accountManagerUserId String?
+  status               String   @default("ACTIVE")
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  @@index([pscId, status])
+}
+
+model PscClientEstate {
+  id                 String   @id @default(uuid())
+  pscId              String
+  clientId           String?
+  hubEstateId        String?
+  branchOrEstateName String
+  branchCode         String
+  address            String
+  city               String
+  state              String
+  totalUnitsOrHouses Int      @default(0)
+  contactName        String
+  contactEmail       String
+  contactPhone       String
+  onboardingStatus   String   @default("PROSPECT")
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([pscId, clientId])
+  @@index([pscId, hubEstateId])
+}
+
+model PscClientCommunication {
+  id                String    @id @default(uuid())
+  pscId             String
+  clientId          String?
+  estateId          String?
+  channel           String
+  direction         String
+  subject           String
+  summary           String
+  contactPersonName String
+  loggedByUserId    String
+  followUpDate      DateTime?
+  followUpCompleted Boolean   @default(false)
+  attachmentUrls    Json      @default("[]")
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([pscId, clientId])
+  @@index([pscId, estateId])
+}
+
+model PscClientRating {
+  id                    String    @id @default(uuid())
+  pscId                 String
+  estateId              String
+  clientId              String?
+  contractId            String?
+  period                String?
+  overallStars          Int
+  guardConductStars     Int?
+  punctualityStars      Int?
+  incidentResponseStars Int?
+  supervisionStars      Int?
+  comment               String?
+  submittedByUserId     String
+  submittedByName       String
+  submittedByRole       String
+  pscResponse           String?
+  respondedByUserId     String?
+  respondedAt           DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([pscId, estateId])
+}
+
+model PscSlaPolicy {
+  id                          String   @id @default(uuid())
+  pscId                       String
+  contractId                  String   @unique
+  estateId                    String
+  minAttendanceRatePercent    Float
+  incidentResponseTimeMinutes Int
+  patrolCoveragePercent       Float
+  maxReliefDispatchMinutes    Int      @default(60)
+  penaltyRatePercent          Float    @default(0)
+  notes                       String?
+  updatedByUserId             String?
+  createdAt                   DateTime @default(now())
+  updatedAt                   DateTime @updatedAt
+
+  @@index([pscId, estateId])
+}
+
+model PscSlaBreach {
+  id                  String    @id @default(uuid())
+  pscId               String
+  estateId            String
+  contractId          String
+  slaPolicyId         String?
+  metricType          String
+  severity            String
+  targetThreshold     Float
+  actualMeasuredValue Float
+  occurredAt          DateTime
+  description         String
+  rootCause           String?
+  correctiveAction    String?
+  penaltyAmount       Decimal   @default(0)
+  status              String    @default("OPEN")
+  resolvedByUserId    String?
+  resolvedAt          DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  @@index([pscId, estateId, status])
+  @@index([pscId, contractId])
+}
+
+model PscNdpaChecklistItem {
+  id                  String    @id @default(uuid())
+  pscId               String
+  itemKey             String
+  title               String
+  ndpaSectionRef      String
+  status              String    @default("IN_PROGRESS")
+  evidenceDocumentUrl String?
+  dpoNotes            String?
+  lastReviewedAt      DateTime?
+  nextReviewDue       DateTime?
+  updatedByUserId     String?
+  updatedAt           DateTime  @updatedAt
+
+  @@unique([pscId, itemKey])
+}
+
+model PscNdpaRetentionDecision {
+  id                         String    @id @default(uuid())
+  pscId                      String
+  estateId                   String
+  rosterLogsRetentionDays    Int       @default(365)
+  incidentLogsRetentionDays  Int       @default(730)
+  auditEvidenceRetentionDays Int       @default(1095)
+  postTerminationAction      String    @default("ARCHIVE_ENCRYPTED")
+  gracePeriodDays            Int       @default(30)
+  legalHoldActive            Boolean   @default(false)
+  decisionRationale          String?
+  decidedByUserId            String
+  decidedAt                  DateTime  @default(now())
+  lastExecutedAt             DateTime?
+  updatedAt                  DateTime  @updatedAt
+
+  @@unique([pscId, estateId])
+}
+
+model PscNdpaBreachIncident {
+  id                         String    @id @default(uuid())
+  pscId                      String
+  estateId                   String?
+  breachReference            String    @unique
+  title                      String
+  discoveredAt               DateTime
+  ndpcNotificationDeadline   DateTime
+  occurredAt                 DateTime?
+  severity                   String
+  affectedDataCategories     Json      @default("[]")
+  estimatedDataSubjectsCount Int       @default(0)
+  description                String
+  rootCause                  String?
+  containmentMeasures        String?
+  requiresNdpcNotification   Boolean   @default(true)
+  reportedToNdpcAt           DateTime?
+  ndpcSubmissionRef          String?
+  notifiedEstateAdminAt      DateTime?
+  status                     String    @default("OPEN")
+  createdByUserId            String
+  createdAt                  DateTime  @default(now())
+  updatedAt                  DateTime  @updatedAt
+
+  @@index([pscId, status])
 }
 

@@ -50,6 +50,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
   async onModuleInit() {
     try {
       await this.$connect();
+      await this.$queryRawUnsafe('SELECT 1');
       this.isConnected = true;
       this.logger.log('Connected to PostgreSQL shared database successfully.');
     } catch (error: any) {

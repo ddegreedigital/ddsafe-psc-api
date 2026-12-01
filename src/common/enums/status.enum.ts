@@ -39,6 +39,7 @@ export enum IncidentStatus {
 export enum EmploymentStatus {
   ACTIVE = 'ACTIVE',
   INACTIVE = 'INACTIVE',
+  ON_LEAVE = 'ON_LEAVE',
   PROBATION = 'PROBATION',
   TERMINATED = 'TERMINATED',
   SUSPENDED = 'SUSPENDED',
