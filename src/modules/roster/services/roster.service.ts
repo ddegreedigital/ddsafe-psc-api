@@ -248,6 +248,70 @@ export class RosterService {
     }
   }
 
+  async findOverlappingShiftsForGuard(
+    pscId: string,
+    guardId: string,
+    startDate: Date,
+    endDate: Date,
+  ): Promise<ShiftAssignment[]> {
+    const matches = new Map<string, ShiftAssignment>();
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        const dbShifts = await this.prisma.pscRosterShift.findMany({
+          where: {
+            pscId,
+            guardId,
+            shiftStatus: { notIn: ['CANCELLED', 'REPLACED'] },
+            AND: [
+              { shiftStartTime: { lt: endDate } },
+              { shiftEndTime: { gt: startDate } },
+            ],
+          },
+        });
+        for (const s of dbShifts) {
+          matches.set(s.id, {
+            id: s.id,
+            pscId: s.pscId,
+            estateId: s.estateId,
+            siteId: s.siteId,
+            contractId: s.contractId,
+            postId: s.postId,
+            postName: s.postName,
+            guardId: s.guardId,
+            guardName: s.guardId,
+            shiftStartTime: s.shiftStartTime,
+            shiftEndTime: s.shiftEndTime,
+            assignmentStatus: this.mapPrismaStatus(s.shiftStatus),
+            isPublished: true,
+            createdBy: 'system',
+            modifiedBy: 'system',
+            createdAt: s.createdAt,
+            updatedAt: s.updatedAt,
+          });
+        }
+      } catch {
+        // Fallback to in-memory
+      }
+    }
+
+    for (const existing of this.assignments.values()) {
+      if (
+        existing.pscId === pscId &&
+        existing.guardId === guardId &&
+        existing.assignmentStatus !== AssignmentStatus.REPLACED
+      ) {
+        const existStart = new Date(existing.shiftStartTime);
+        const existEnd = new Date(existing.shiftEndTime);
+        if (startDate < existEnd && endDate > existStart && !matches.has(existing.id)) {
+          matches.set(existing.id, existing);
+        }
+      }
+    }
+
+    return Array.from(matches.values());
+  }
+
   private mapFromDb(db: any): ShiftAssignment {
     const cached = this.assignments.get(db.id);
     return {

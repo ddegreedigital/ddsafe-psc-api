@@ -30,6 +30,7 @@ export class AuditsController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.INSPECTOR,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @RequireScope(GrantScope.PATROL)
@@ -52,6 +53,7 @@ export class AuditsController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.INSPECTOR,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -72,6 +74,7 @@ export class AuditsController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.INSPECTOR,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({ summary: 'Get Site Audit Details & Action Items' })
@@ -88,6 +91,7 @@ export class AuditsController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.INSPECTOR,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({

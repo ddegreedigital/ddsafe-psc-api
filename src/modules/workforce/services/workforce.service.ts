@@ -99,9 +99,16 @@ export class WorkforceService {
       payroll: {
         basicSalary: 85000,
         allowances: 15000,
+        housingAllowance: 10000,
+        transportAllowance: 5000,
+        otherAllowances: 0,
         bankName: 'First Bank of Nigeria',
+        bankCode: '011',
         accountNumber: '3098765432',
         accountName: 'Emeka Sunday Okafor',
+        pfaName: 'Stanbic IBTC Pension Managers',
+        rsaPin: 'PEN100998877661',
+        taxId: 'TIN-10998877-0001',
       },
       isEligibleForDeployment: true,
       ineligibilityReasons: [],
@@ -242,7 +249,26 @@ export class WorkforceService {
       deploymentHistory: cached?.deploymentHistory || [],
       scorecards:
         (dbGuard.performanceScorecards as ScorecardRecord[]) || cached?.scorecards || [],
-      payroll: cached?.payroll,
+      payroll:
+        dbGuard.basicSalary !== undefined && dbGuard.basicSalary !== null
+          ? {
+              basicSalary: Number(dbGuard.basicSalary),
+              housingAllowance: Number(dbGuard.housingAllowance || 0),
+              transportAllowance: Number(dbGuard.transportAllowance || 0),
+              otherAllowances: Number(dbGuard.otherAllowances || 0),
+              allowances:
+                Number(dbGuard.housingAllowance || 0) +
+                Number(dbGuard.transportAllowance || 0) +
+                Number(dbGuard.otherAllowances || 0),
+              bankName: dbGuard.bankName || '',
+              bankCode: dbGuard.bankCode || undefined,
+              accountNumber: dbGuard.accountNumber || '',
+              accountName: dbGuard.accountName || '',
+              pfaName: dbGuard.pfaName || undefined,
+              rsaPin: dbGuard.rsaPin || undefined,
+              taxId: dbGuard.taxId || undefined,
+            }
+          : cached?.payroll,
       isEligibleForDeployment: eligibility.isEligible,
       ineligibilityReasons: eligibility.reasons,
       createdAt: dbGuard.createdAt,
@@ -356,6 +382,22 @@ export class WorkforceService {
             guarantorEmail: newGuard.guarantor.email,
             guarantorAddress: newGuard.guarantor.address,
             guarantorRelationship: newGuard.guarantor.relationship,
+            basicSalary: newGuard.payroll?.basicSalary ?? 0,
+            housingAllowance: newGuard.payroll?.housingAllowance ?? 0,
+            transportAllowance: newGuard.payroll?.transportAllowance ?? 0,
+            otherAllowances:
+              newGuard.payroll?.otherAllowances ??
+              (newGuard.payroll?.housingAllowance === undefined &&
+              newGuard.payroll?.transportAllowance === undefined
+                ? newGuard.payroll?.allowances ?? 0
+                : 0),
+            bankName: newGuard.payroll?.bankName ?? null,
+            bankCode: newGuard.payroll?.bankCode ?? null,
+            accountNumber: newGuard.payroll?.accountNumber ?? null,
+            accountName: newGuard.payroll?.accountName ?? null,
+            pfaName: newGuard.payroll?.pfaName ?? null,
+            rsaPin: newGuard.payroll?.rsaPin ?? null,
+            taxId: newGuard.payroll?.taxId ?? null,
             equipmentIssued: newGuard.equipment as any,
             trainingRecords: newGuard.trainings as any,
             performanceScorecards: newGuard.scorecards as any,
@@ -440,6 +482,22 @@ export class WorkforceService {
             guarantorEmail: newGuard.guarantor.email,
             guarantorAddress: newGuard.guarantor.address,
             guarantorRelationship: newGuard.guarantor.relationship,
+            basicSalary: newGuard.payroll?.basicSalary ?? 0,
+            housingAllowance: newGuard.payroll?.housingAllowance ?? 0,
+            transportAllowance: newGuard.payroll?.transportAllowance ?? 0,
+            otherAllowances:
+              newGuard.payroll?.otherAllowances ??
+              (newGuard.payroll?.housingAllowance === undefined &&
+              newGuard.payroll?.transportAllowance === undefined
+                ? newGuard.payroll?.allowances ?? 0
+                : 0),
+            bankName: newGuard.payroll?.bankName ?? null,
+            bankCode: newGuard.payroll?.bankCode ?? null,
+            accountNumber: newGuard.payroll?.accountNumber ?? null,
+            accountName: newGuard.payroll?.accountName ?? null,
+            pfaName: newGuard.payroll?.pfaName ?? null,
+            rsaPin: newGuard.payroll?.rsaPin ?? null,
+            taxId: newGuard.payroll?.taxId ?? null,
             equipmentIssued: newGuard.equipment as any,
             trainingRecords: newGuard.trainings as any,
             performanceScorecards: newGuard.scorecards as any,
@@ -697,5 +755,41 @@ export class WorkforceService {
   async getIneligibleGuardsReport(pscId: string): Promise<GuardProfile[]> {
     const all = await this.loadGuardsForPsc(pscId);
     return all.filter((g) => !g.isEligibleForDeployment);
+  }
+
+  async listAllGuards(pscId: string): Promise<GuardProfile[]> {
+    return this.loadGuardsForPsc(pscId);
+  }
+
+  async updateEmploymentStatus(
+    pscId: string,
+    guardId: string,
+    employmentStatus: EmploymentStatus,
+  ): Promise<GuardProfile> {
+    const guard = await this.findById(pscId, guardId);
+    guard.employmentStatus = employmentStatus;
+    const eligibility = this.evaluateDeploymentEligibility(
+      guard.employmentStatus,
+      guard.vettingStatus,
+      guard.licence.expiryDate,
+    );
+    guard.isEligibleForDeployment = eligibility.isEligible;
+    guard.ineligibilityReasons = eligibility.reasons;
+    guard.updatedAt = new Date();
+    this.guards.set(guardId, guard);
+
+    if (this.prisma?.isDbConnected) {
+      await this.prisma.pscGuard
+        .update({
+          where: { id: guardId },
+          data: {
+            employmentStatus: this.toPrismaEmploymentStatus(employmentStatus),
+            isEligibleForDeployment: eligibility.isEligible,
+          },
+        })
+        .catch(() => {});
+    }
+
+    return guard;
   }
 }

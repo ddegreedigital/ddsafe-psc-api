@@ -116,4 +116,107 @@ export class AccessAuditService {
         new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
     );
   }
+
+  async listAuditLogsForPsc(
+    pscId: string,
+    filters: {
+      estateId?: string;
+      accessResult?: AccessResult;
+      resourceRequested?: string;
+      performedBy?: string;
+      from?: string;
+      to?: string;
+      page?: number;
+      limit?: number;
+    } = {},
+  ) {
+    const mergedMap = new Map<string, AccessAuditLogEntry>();
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        const dbLogs = await this.prisma.pscAccessAuditLog.findMany({
+          where: {
+            pscId,
+            ...(filters.estateId ? { estateId: filters.estateId } : {}),
+            ...(filters.accessResult
+              ? { accessResult: filters.accessResult }
+              : {}),
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        for (const db of dbLogs) {
+          const rawResource = db.resourceRequested || '';
+          const spaceIdx = rawResource.indexOf(' ');
+          const action =
+            spaceIdx > 0 ? rawResource.slice(0, spaceIdx) : 'ACCESS';
+          const resource =
+            spaceIdx > 0 ? rawResource.slice(spaceIdx + 1) : rawResource;
+
+          mergedMap.set(db.id, {
+            id: db.id,
+            pscId: db.pscId,
+            estateId: db.estateId,
+            grantId: db.grantId || undefined,
+            authenticatedUser: db.performedBy || 'unknown',
+            resource,
+            action,
+            accessResult: db.accessResult as AccessResult,
+            reason: db.denialReason || undefined,
+            timestamp: db.createdAt,
+          });
+        }
+      } catch {
+        // Fallback to in-memory
+      }
+    }
+
+    for (const entry of this.logEntries) {
+      if (entry.pscId !== pscId) continue;
+      if (filters.estateId && entry.estateId !== filters.estateId) continue;
+      if (filters.accessResult && entry.accessResult !== filters.accessResult)
+        continue;
+      if (!mergedMap.has(entry.id)) {
+        mergedMap.set(entry.id, entry);
+      }
+    }
+
+    let items = Array.from(mergedMap.values());
+    if (filters.resourceRequested) {
+      const q = filters.resourceRequested.toLowerCase();
+      items = items.filter(
+        (i) =>
+          i.resource.toLowerCase().includes(q) ||
+          i.action.toLowerCase().includes(q),
+      );
+    }
+    if (filters.performedBy) {
+      const p = filters.performedBy.toLowerCase();
+      items = items.filter((i) =>
+        i.authenticatedUser.toLowerCase().includes(p),
+      );
+    }
+    if (filters.from) {
+      const fromDate = new Date(filters.from);
+      items = items.filter((i) => new Date(i.timestamp) >= fromDate);
+    }
+    if (filters.to) {
+      const toDate = new Date(filters.to);
+      items = items.filter((i) => new Date(i.timestamp) <= toDate);
+    }
+
+    items.sort(
+      (a, b) =>
+        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
+    );
+
+    const total = items.length;
+    const page = filters.page || 1;
+    const limit = filters.limit || 25;
+    const paginated = items.slice((page - 1) * limit, page * limit);
+
+    return {
+      items: paginated,
+      meta: { total, page, limit },
+    };
+  }
 }

@@ -16,6 +16,38 @@ import { CurrentUserPayload } from '../decorators/current-user.decorator';
 import { AuthService } from '../../modules/auth/services/auth.service';
 import { IdentityClientService } from '../../modules/auth/services/identity-client.service';
 
+const PSC_COMPANY_SUBROUTES = new Set([
+  'verify-cac',
+  'verification',
+  'eligibility',
+  'activate',
+  'verify-nscdc',
+]);
+
+const PSC_STATIC_SUBRESOURCES = new Set([
+  'register',
+  'qoreid',
+  'inspectors',
+  'hr-users',
+  'finance-users',
+  'uploads',
+  'inspector-feedback',
+  'candidates',
+  'leaves',
+  'overtime',
+  'payroll',
+  'firearms',
+  'welfare',
+  'clients',
+  'estates',
+  'client-comms',
+  'client-ratings',
+  'sla',
+  'sla-breaches',
+  'ndpa',
+  'ndpa-access-log',
+]);
+
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
   private readonly strictMode: boolean;
@@ -28,6 +60,22 @@ export class JwtAuthGuard implements CanActivate {
   ) {
     this.strictMode =
       this.configService.get<string>('AUTH_STRICT_MODE', 'true') !== 'false';
+  }
+
+  private isPscCompanyIdRoute(routePath: string): boolean {
+    const cleanPath = routePath.split('?')[0];
+    const match = cleanPath.match(/\/psc\/([^/]+)(?:\/([^/]+))?\/?$/);
+    if (!match) {
+      return false;
+    }
+    const [, firstSegment, secondSegment] = match;
+    if (!firstSegment || PSC_STATIC_SUBRESOURCES.has(firstSegment)) {
+      return false;
+    }
+    if (!secondSegment) {
+      return true;
+    }
+    return PSC_COMPANY_SUBROUTES.has(secondSegment);
   }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -76,6 +124,7 @@ export class JwtAuthGuard implements CanActivate {
       'access',
       this.identityClient.allowedGuardAudiences,
     );
+    await this.authService.assertTokenNotRevoked(token, payload);
     const currentUser =
       await this.authService.resolvePrincipalFromPayload(payload);
 
@@ -85,14 +134,18 @@ export class JwtAuthGuard implements CanActivate {
 
     // 1. Platform Admins bypass PSC tenant scoping, but must specify pscId explicitly on tenant routes
     if (currentUser.principalType === 'PLATFORM_ADMIN') {
+      const cleanPath = routePath.split('?')[0];
       const isPlatformOrEstateOrProfileRoute =
-        routePath.includes('/admin/') ||
-        routePath.includes('/estates/') ||
-        routePath.endsWith('/auth/me');
+        cleanPath.includes('/admin/') ||
+        cleanPath.includes('/estates/') ||
+        cleanPath.endsWith('/auth/me') ||
+        cleanPath.endsWith('/auth/logout') ||
+        cleanPath.endsWith('/auth/change-password') ||
+        cleanPath.includes('/uploads');
       const hasExplicitPscTarget = Boolean(
         request.query?.pscId ||
           request.params?.pscId ||
-          (routePath.includes('/psc/') && request.params?.id) ||
+          (this.isPscCompanyIdRoute(cleanPath) && request.params?.id) ||
           (request.body &&
             typeof request.body === 'object' &&
             typeof request.body.pscId === 'string'),
@@ -105,13 +158,20 @@ export class JwtAuthGuard implements CanActivate {
       return true;
     }
 
-    // 2. Estate Admins are restricted to estate-scoped routes (`/estates/:estateId/...`, `/reports`, `/contracts`, and `/auth/me`)
+    // 2. Estate Admins are restricted to estate-scoped routes
     if (currentUser.principalType === 'ESTATE_ADMIN') {
+      const cleanPath = routePath.split('?')[0];
       const isAllowedEstateRoute =
-        routePath.includes('/estates/') ||
-        routePath.includes('/reports') ||
-        routePath.includes('/contracts') ||
-        routePath.endsWith('/auth/me');
+        cleanPath.includes('/estates/') ||
+        cleanPath.includes('/reports') ||
+        cleanPath.includes('/contracts') ||
+        cleanPath.endsWith('/auth/me') ||
+        cleanPath.endsWith('/auth/change-password') ||
+        cleanPath.endsWith('/auth/logout') ||
+        cleanPath.includes('/psc/client-ratings') ||
+        cleanPath.includes('/psc/sla') ||
+        cleanPath.includes('/psc/ndpa/retention/') ||
+        cleanPath.endsWith('/psc/ndpa/retention');
       if (!isAllowedEstateRoute) {
         throw new ForbiddenException(
           'Access denied: Estate Admin tokens may only access estate-scoped endpoints',
@@ -125,15 +185,27 @@ export class JwtAuthGuard implements CanActivate {
           'Cross-estate access denied: estateId does not match authenticated Estate Admin',
         );
       }
-      if (routePath.includes('/reports') && currentUser.estateId) {
-        if (
-          request.query?.estateId &&
-          request.query.estateId !== currentUser.estateId
-        ) {
-          throw new ForbiddenException(
-            'Cross-estate access denied: estateId does not match authenticated Estate Admin',
-          );
-        }
+      if (
+        request.query?.estateId &&
+        currentUser.estateId &&
+        request.query.estateId !== currentUser.estateId
+      ) {
+        throw new ForbiddenException(
+          'Cross-estate access denied: query estateId does not match authenticated Estate Admin',
+        );
+      }
+      if (
+        request.body &&
+        typeof request.body === 'object' &&
+        typeof request.body.estateId === 'string' &&
+        currentUser.estateId &&
+        request.body.estateId !== currentUser.estateId
+      ) {
+        throw new ForbiddenException(
+          'Cross-estate access denied: body estateId does not match authenticated Estate Admin',
+        );
+      }
+      if (cleanPath.includes('/reports') && currentUser.estateId) {
         if (
           request.query?.clientEstateId &&
           request.query.clientEstateId !== currentUser.estateId
@@ -148,6 +220,15 @@ export class JwtAuthGuard implements CanActivate {
             request.query.estateId = currentUser.estateId;
           }
         }
+      } else if (
+        (cleanPath.includes('/psc/client-ratings') ||
+          cleanPath.includes('/psc/sla') ||
+          cleanPath.endsWith('/psc/ndpa/retention')) &&
+        currentUser.estateId &&
+        request.query &&
+        !request.query.estateId
+      ) {
+        request.query.estateId = currentUser.estateId;
       }
       return true;
     }
@@ -175,7 +256,7 @@ export class JwtAuthGuard implements CanActivate {
           );
         }
         if (
-          routePath.includes('/psc/') &&
+          this.isPscCompanyIdRoute(routePath) &&
           request.params.id &&
           request.params.id !== currentUser.pscId
         ) {

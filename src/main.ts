@@ -116,6 +116,18 @@ async function bootstrap() {
       .addTag('PSC Access Management', 'Estate Admin grants, scopes, expiry, and instant revocation (Steps 7 & 18)')
       .addTag('Client Portfolio', 'Authorized estates and operational status based strictly on active grants (Step 8)')
       .addTag('Cross-Estate Ops (Supreme Guard)', 'Cross-estate operations console across all authorized estates (Step 11)')
+      .addTag('Role Accounts (Inspectors, HR & Finance)', 'Manage Inspector, HR Manager, and Finance Manager role accounts')
+      .addTag('File Uploads & Media Assets (Cloudflare R2)', 'Multipart uploads, magic-byte validation, and presigned R2 URLs')
+      .addTag('Field Inspector Feedback', 'Field inspection scorecards, observations, and follow-up tracking')
+      .addTag('HR Recruitment Pipeline', 'Candidate pipeline stages, NIN/guarantor vetting, and hire-to-guard conversion')
+      .addTag('Guard Leaves & Balances', 'Leave requests, roster conflict detection, approvals, and annual balances')
+      .addTag('Guard Overtime Logs', 'Overtime claims, approval, and payroll run linkage')
+      .addTag('Guard Welfare & Medicals', 'Medical/injury tracking, HMO claims, and guard welfare complaints')
+      .addTag('Payroll, PAYE & PenCom Ledgers', 'Nigerian statutory payroll engine, payslips, NIBSS/Paystack bank CSV export, and PAYE/PenCom ledgers')
+      .addTag('Firearms & Armory Register', 'Licensed firearms, custody sign-out/in, ammunition stock ledger, and inspections')
+      .addTag('SLA Policies & Compliance', 'Standalone SLA targets synced with contracts and automated breach evaluation')
+      .addTag('NDPA 2023 Data Protection Compliance', 'NDPA 2023 readiness checklist, estate retention decisions, 72-hour NDPC breach tracker, and access logs')
+      .addTag('Client Directory, Comms & CSAT Ratings', 'Client organizations, branch onboarding, communications, and estate star ratings')
       .build();
 
     const document = SwaggerModule.createDocument(app, config);

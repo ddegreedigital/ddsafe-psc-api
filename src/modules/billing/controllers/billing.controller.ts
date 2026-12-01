@@ -44,6 +44,7 @@ export class BillingController {
   @Roles(
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
     UserRole.PSC_ADMIN,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
@@ -66,6 +67,7 @@ export class BillingController {
   @Roles(
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
     UserRole.PSC_ADMIN,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
@@ -86,6 +88,7 @@ export class BillingController {
   @Roles(
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
     UserRole.PSC_ADMIN,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
@@ -102,6 +105,7 @@ export class BillingController {
   @Roles(
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
     UserRole.PSC_ADMIN,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
@@ -127,6 +131,7 @@ export class BillingController {
   @Roles(
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
     UserRole.PSC_ADMIN,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
@@ -158,6 +163,7 @@ export class BillingController {
   @Roles(
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
     UserRole.PSC_ADMIN,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
@@ -189,6 +195,7 @@ export class BillingController {
   @Roles(
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -212,6 +219,7 @@ export class BillingController {
   @Roles(
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   async verifySubscriptionPayment(
@@ -254,6 +262,7 @@ export class BillingController {
   @Roles(
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
     UserRole.PSC_ADMIN,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )

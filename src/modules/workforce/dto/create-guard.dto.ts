@@ -77,14 +77,35 @@ export class PayrollDto {
   @IsNumber()
   basicSalary: number;
 
-  @ApiProperty({ example: 15000, description: "Monthly allowances in NGN" })
+  @ApiPropertyOptional({ example: 15000, description: "Total monthly allowances in NGN" })
+  @IsOptional()
   @IsNumber()
-  allowances: number;
+  allowances?: number;
+
+  @ApiPropertyOptional({ example: 10000, description: "Monthly housing allowance in NGN" })
+  @IsOptional()
+  @IsNumber()
+  housingAllowance?: number;
+
+  @ApiPropertyOptional({ example: 5000, description: "Monthly transport allowance in NGN" })
+  @IsOptional()
+  @IsNumber()
+  transportAllowance?: number;
+
+  @ApiPropertyOptional({ example: 0, description: "Other monthly allowances in NGN" })
+  @IsOptional()
+  @IsNumber()
+  otherAllowances?: number;
 
   @ApiProperty({ example: "First Bank of Nigeria" })
   @IsString()
   @IsNotEmpty()
   bankName: string;
+
+  @ApiPropertyOptional({ example: "011", description: "NIBSS 3-digit bank code" })
+  @IsOptional()
+  @IsString()
+  bankCode?: string;
 
   @ApiProperty({ example: "3098765432" })
   @IsString()
@@ -95,6 +116,21 @@ export class PayrollDto {
   @IsString()
   @IsNotEmpty()
   accountName: string;
+
+  @ApiPropertyOptional({ example: "Stanbic IBTC Pension Managers" })
+  @IsOptional()
+  @IsString()
+  pfaName?: string;
+
+  @ApiPropertyOptional({ example: "PEN100998877661" })
+  @IsOptional()
+  @IsString()
+  rsaPin?: string;
+
+  @ApiPropertyOptional({ example: "TIN-10998877-0001" })
+  @IsOptional()
+  @IsString()
+  taxId?: string;
 }
 
 export class CreateGuardDto {
