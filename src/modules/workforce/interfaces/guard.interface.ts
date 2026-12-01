@@ -63,10 +63,17 @@ export interface ScorecardRecord {
 
 export interface PayrollDetails {
   basicSalary: number;
-  allowances: number;
+  allowances?: number;
+  housingAllowance?: number;
+  transportAllowance?: number;
+  otherAllowances?: number;
   bankName: string;
+  bankCode?: string;
   accountNumber: string;
   accountName: string;
+  pfaName?: string;
+  rsaPin?: string;
+  taxId?: string;
 }
 
 export interface GuardProfile {
