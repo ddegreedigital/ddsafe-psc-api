@@ -14,6 +14,11 @@ import {
 } from '../interfaces/guard.interface';
 import { CreateGuardDto } from '../dto/create-guard.dto';
 import { GuardSelfOnboardDto } from '../dto/guard-self-onboard.dto';
+import {
+  ApproveGuardApplicationDto,
+  QueryGuardApplicationsDto,
+  RejectGuardApplicationDto,
+} from '../dto/guard-application.dto';
 import { IssueEquipmentDto, ReturnEquipmentDto } from '../dto/record-equipment.dto';
 import { RecordTrainingDto } from '../dto/record-training.dto';
 import { RecordScorecardDto } from '../dto/record-scorecard.dto';
@@ -785,6 +790,117 @@ export class WorkforceService {
           data: {
             employmentStatus: this.toPrismaEmploymentStatus(employmentStatus),
             isEligibleForDeployment: eligibility.isEligible,
+          },
+        })
+        .catch(() => {});
+    }
+
+    return guard;
+  }
+
+  async listApplications(
+    pscId: string,
+    query: Partial<QueryGuardApplicationsDto> = {},
+  ): Promise<{ applications: GuardProfile[]; total: number; page: number; limit: number }> {
+    const targetVettingStatus = query.vettingStatus ?? VettingStatus.PENDING_VETTING;
+    let list = await this.loadGuardsForPsc(pscId);
+
+    list = list.filter((g) => g.vettingStatus === targetVettingStatus);
+
+    if (query.search) {
+      const q = query.search.toLowerCase();
+      list = list.filter(
+        (g) =>
+          g.firstName.toLowerCase().includes(q) ||
+          g.lastName.toLowerCase().includes(q) ||
+          g.employeeReferenceNumber.toLowerCase().includes(q) ||
+          g.phone.includes(q),
+      );
+    }
+
+    const total = list.length;
+    const page = query.page || 1;
+    const limit = query.limit || 20;
+    const skip = (page - 1) * limit;
+
+    return {
+      applications: list.slice(skip, skip + limit),
+      total,
+      page,
+      limit,
+    };
+  }
+
+  async approveApplication(
+    pscId: string,
+    guardId: string,
+    dto: ApproveGuardApplicationDto = {},
+    reviewedBy: string = 'hr.manager@secureforce.ng',
+  ): Promise<GuardProfile> {
+    const guard = await this.findById(pscId, guardId);
+
+    guard.vettingStatus = VettingStatus.VETTED;
+    guard.employmentStatus = dto.employmentStatus ?? EmploymentStatus.ACTIVE;
+    guard.rejectionReason = undefined;
+    guard.reviewedBy = reviewedBy;
+    guard.reviewedAt = new Date();
+
+    const eligibility = this.evaluateDeploymentEligibility(
+      guard.employmentStatus,
+      guard.vettingStatus,
+      guard.licence.expiryDate,
+    );
+    guard.isEligibleForDeployment = eligibility.isEligible;
+    guard.ineligibilityReasons = eligibility.reasons;
+    guard.updatedAt = new Date();
+    this.guards.set(guardId, guard);
+
+    if (this.prisma?.isDbConnected) {
+      await this.prisma.pscGuard
+        .update({
+          where: { id: guardId },
+          data: {
+            employmentStatus: this.toPrismaEmploymentStatus(guard.employmentStatus),
+            isEligibleForDeployment: eligibility.isEligible,
+          },
+        })
+        .catch(() => {});
+    }
+
+    return guard;
+  }
+
+  async rejectApplication(
+    pscId: string,
+    guardId: string,
+    dto: RejectGuardApplicationDto,
+    reviewedBy: string = 'hr.manager@secureforce.ng',
+  ): Promise<GuardProfile> {
+    const guard = await this.findById(pscId, guardId);
+
+    guard.vettingStatus = VettingStatus.REJECTED;
+    guard.employmentStatus = EmploymentStatus.INACTIVE;
+    guard.rejectionReason = dto.reason;
+    guard.reviewedBy = reviewedBy;
+    guard.reviewedAt = new Date();
+
+    const eligibility = this.evaluateDeploymentEligibility(
+      guard.employmentStatus,
+      guard.vettingStatus,
+      guard.licence.expiryDate,
+    );
+    guard.isEligibleForDeployment = eligibility.isEligible;
+    guard.ineligibilityReasons = eligibility.reasons;
+    guard.updatedAt = new Date();
+    this.guards.set(guardId, guard);
+
+    if (this.prisma?.isDbConnected) {
+      await this.prisma.pscGuard
+        .update({
+          where: { id: guardId },
+          data: {
+            employmentStatus: this.toPrismaEmploymentStatus(guard.employmentStatus),
+            isEligibleForDeployment: false,
           },
         })
         .catch(() => {});
