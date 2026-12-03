@@ -369,9 +369,11 @@ export class ClientCrmService {
       const linkedGrant = est.hubEstateId
         ? grants.find((g) => g.estateId === est.hubEstateId)
         : undefined;
-      const linkedContract = est.hubEstateId
-        ? contracts.find((c) => c.estateId === est.hubEstateId)
-        : undefined;
+      const linkedContract = contracts.find(
+        (c) =>
+          (est.hubEstateId && c.estateId === est.hubEstateId) ||
+          c.estateId === est.id,
+      );
       return {
         ...est,
         hubGrantStatus: linkedGrant?.status || null,

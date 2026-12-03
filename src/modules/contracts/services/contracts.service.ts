@@ -3,9 +3,11 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { Contract } from '../interfaces/contract.interface';
 import {
@@ -19,8 +21,13 @@ import { ServiceCatalogService } from '../../service-catalog/services/service-ca
 import { IncidentsService } from '../../incidents/services/incidents.service';
 import { AuditsService } from '../../audits/services/audits.service';
 
+const LEGACY_SEED_CONTRACT_ID = 'contract-oderasafe-001';
+const LEGACY_SEED_PSC_ID = 'psc-secureforce-001';
+const LEGACY_SEED_ESTATE_ID = 'estate-oderasafe';
+
 @Injectable()
 export class ContractsService {
+  private readonly logger = new Logger(ContractsService.name);
   private contracts: Map<string, Contract> = new Map();
 
   constructor(
@@ -31,11 +38,11 @@ export class ContractsService {
     @Optional() private readonly auditsService?: AuditsService,
   ) {
     // Seed sample contract for OderaSafe Estate
-    const defaultPscId = 'psc-secureforce-001';
+    const defaultPscId = LEGACY_SEED_PSC_ID;
     const seedContract: Contract = {
-      id: 'contract-oderasafe-001',
+      id: LEGACY_SEED_CONTRACT_ID,
       pscId: defaultPscId,
-      estateId: 'estate-oderasafe',
+      estateId: LEGACY_SEED_ESTATE_ID,
       contractReference: 'CNT-ODERA-2026-001',
       startDate: new Date('2026-01-01'),
       endDate: new Date('2027-01-01'),
@@ -65,28 +72,75 @@ export class ContractsService {
     this.contracts.set(seedContract.id, seedContract);
   }
 
+  private async isDbReady(): Promise<boolean> {
+    if (!this.prisma) {
+      return false;
+    }
+    if (this.prisma.isDbConnected) {
+      return true;
+    }
+    if (typeof this.prisma.ensureConnected === 'function') {
+      return this.prisma.ensureConnected();
+    }
+    return false;
+  }
+
+  private mapFromDb(c: any): Contract {
+    return {
+      id: c.id,
+      pscId: c.pscId,
+      estateId: c.estateId,
+      contractReference: c.contractReference,
+      startDate: c.startDate,
+      endDate: c.endDate,
+      requiredGuardHeadcount: c.requiredGuardHeadcount,
+      shiftPatterns: (c.shiftPatterns as string[]) || [],
+      securityPostRequirements: (c.securityPostRequirements as any[]) || [],
+      serviceLevelAgreements: (c.serviceLevelAgreements as any) || {},
+      serviceCategoryIds: (c.serviceCategoryIds as string[]) || [],
+      agreedFee: Number(c.agreedFee),
+      currency: c.currency,
+      billingMethod: c.billingMethod,
+      billingFrequency: c.billingFrequency,
+      contractStatus: c.contractStatus as ContractStatus,
+      renewalHistory: (c.renewalHistory as any[]) || [],
+      terminationReason: c.terminationReason || undefined,
+      terminatedAt: c.terminatedAt || undefined,
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+    };
+  }
+
   async createContract(pscId: string, dto: CreateContractDto): Promise<Contract> {
-    if (this.prisma?.isDbConnected) {
+    const estateId = dto.estateId.trim();
+    const contractReference = dto.contractReference.trim();
+    const dbReady = await this.isDbReady();
+
+    if (dbReady) {
       try {
-        const existing = await this.prisma.pscContract.findFirst({
-          where: { pscId, contractReference: dto.contractReference },
+        const existing = await this.prisma!.pscContract.findFirst({
+          where: { pscId, contractReference },
         });
         if (existing) {
           throw new ConflictException(
-            `Contract with reference ${dto.contractReference} already exists`,
+            `Contract with reference ${contractReference} already exists`,
           );
         }
       } catch (err) {
         if (err instanceof ConflictException) throw err;
-      }
-    }
-
-    // 1. Prevent duplicate contract reference
-    for (const c of this.contracts.values()) {
-      if (c.pscId === pscId && c.contractReference === dto.contractReference) {
-        throw new ConflictException(
-          `Contract with reference ${dto.contractReference} already exists`,
+        this.logger.error(
+          `Failed to check duplicate contract reference for pscId=${pscId}: ${(err as Error).message}`,
         );
+        throw err;
+      }
+    } else {
+      // In-memory duplicate check when DB is not connected (offline/unit test mode)
+      for (const c of this.contracts.values()) {
+        if (c.pscId === pscId && c.contractReference === contractReference) {
+          throw new ConflictException(
+            `Contract with reference ${contractReference} already exists`,
+          );
+        }
       }
     }
 
@@ -120,12 +174,60 @@ export class ContractsService {
       );
     }
 
-    const id = `contract-${Date.now()}`;
+    const id = `contract-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
+    const currency = dto.currency || 'NGN';
+
+    if (dbReady) {
+      try {
+        const created = await this.prisma!.pscContract.create({
+          data: {
+            id,
+            pscId,
+            estateId,
+            contractReference,
+            startDate: start,
+            endDate: end,
+            requiredGuardHeadcount: dto.requiredGuardHeadcount,
+            shiftPatterns: dto.shiftPatterns as any,
+            securityPostRequirements: dto.securityPostRequirements as any,
+            serviceLevelAgreements: dto.serviceLevelAgreements as any,
+            serviceCategoryIds: dto.serviceCategoryIds as any,
+            agreedFee: resolvedFee,
+            currency,
+            billingMethod: dto.billingMethod,
+            billingFrequency: dto.billingFrequency,
+            contractStatus: 'PENDING_AUTHORIZATION',
+          },
+        });
+        const mapped = this.mapFromDb(created);
+        this.contracts.set(mapped.id, mapped);
+        return mapped;
+      } catch (err: any) {
+        if (err?.code === 'P2002') {
+          throw new ConflictException(
+            `Contract with reference ${contractReference} already exists`,
+          );
+        }
+        if (err?.code === 'P2003') {
+          this.logger.error(
+            `Foreign key violation creating contract (pscId=${pscId}, estateId=${estateId}): ${err.message}`,
+          );
+          throw new BadRequestException(
+            `Unable to create contract: referenced PSC (${pscId}) does not exist`,
+          );
+        }
+        this.logger.error(
+          `Failed to persist contract to PostgreSQL (pscId=${pscId}, estateId=${estateId}): ${err?.message || err}`,
+        );
+        throw err;
+      }
+    }
+
     const newContract: Contract = {
       id,
       pscId,
-      estateId: dto.estateId,
-      contractReference: dto.contractReference,
+      estateId,
+      contractReference,
       startDate: start,
       endDate: end,
       requiredGuardHeadcount: dto.requiredGuardHeadcount,
@@ -134,7 +236,7 @@ export class ContractsService {
       serviceLevelAgreements: dto.serviceLevelAgreements,
       serviceCategoryIds: dto.serviceCategoryIds,
       agreedFee: resolvedFee,
-      currency: dto.currency || 'NGN',
+      currency,
       billingMethod: dto.billingMethod,
       billingFrequency: dto.billingFrequency,
       // Initial status: PENDING_AUTHORIZATION until Estate Admin grants access
@@ -145,68 +247,24 @@ export class ContractsService {
     };
 
     this.contracts.set(id, newContract);
-
-    if (this.prisma?.isDbConnected) {
-      try {
-        await this.prisma.pscContract.create({
-          data: {
-            id,
-            pscId,
-            estateId: dto.estateId,
-            contractReference: dto.contractReference,
-            startDate: start,
-            endDate: end,
-            requiredGuardHeadcount: dto.requiredGuardHeadcount,
-            shiftPatterns: dto.shiftPatterns as any,
-            securityPostRequirements: dto.securityPostRequirements as any,
-            serviceLevelAgreements: dto.serviceLevelAgreements as any,
-            serviceCategoryIds: dto.serviceCategoryIds as any,
-            agreedFee: resolvedFee,
-            currency: dto.currency || 'NGN',
-            billingMethod: dto.billingMethod,
-            billingFrequency: dto.billingFrequency,
-            contractStatus: 'PENDING_AUTHORIZATION',
-          },
-        });
-      } catch {
-        // Fallback
-      }
-    }
-
     return newContract;
   }
 
   async listContracts(pscId: string, estateId?: string): Promise<Contract[]> {
-    if (this.prisma?.isDbConnected) {
+    if (await this.isDbReady()) {
       try {
         const where: any = { pscId };
         if (estateId) where.estateId = estateId;
-        const dbList = await this.prisma.pscContract.findMany({ where, orderBy: { createdAt: 'desc' } });
-        if (dbList.length > 0) {
-          return dbList.map((c) => ({
-            id: c.id,
-            pscId: c.pscId,
-            estateId: c.estateId,
-            contractReference: c.contractReference,
-            startDate: c.startDate,
-            endDate: c.endDate,
-            requiredGuardHeadcount: c.requiredGuardHeadcount,
-            shiftPatterns: c.shiftPatterns as any,
-            securityPostRequirements: c.securityPostRequirements as any,
-            serviceLevelAgreements: c.serviceLevelAgreements as any,
-            serviceCategoryIds: c.serviceCategoryIds as any,
-            agreedFee: Number(c.agreedFee),
-            currency: c.currency,
-            billingMethod: c.billingMethod,
-            billingFrequency: c.billingFrequency,
-            contractStatus: c.contractStatus as ContractStatus,
-            renewalHistory: (c.renewalHistory as any) || [],
-            createdAt: c.createdAt,
-            updatedAt: c.updatedAt,
-          }));
-        }
-      } catch {
-        // Fallback
+        const dbList = await this.prisma!.pscContract.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+        });
+        return dbList.map((c) => this.mapFromDb(c));
+      } catch (err) {
+        this.logger.error(
+          `Failed to list contracts from PostgreSQL for pscId=${pscId}: ${(err as Error).message}`,
+        );
+        throw err;
       }
     }
 
@@ -218,37 +276,29 @@ export class ContractsService {
   }
 
   async findById(pscId: string, contractId: string): Promise<Contract> {
-    if (this.prisma?.isDbConnected) {
+    if (await this.isDbReady()) {
       try {
-        const c = await this.prisma.pscContract.findFirst({
+        const c = await this.prisma!.pscContract.findFirst({
           where: { id: contractId, pscId },
         });
         if (c) {
-          return {
-            id: c.id,
-            pscId: c.pscId,
-            estateId: c.estateId,
-            contractReference: c.contractReference,
-            startDate: c.startDate,
-            endDate: c.endDate,
-            requiredGuardHeadcount: c.requiredGuardHeadcount,
-            shiftPatterns: c.shiftPatterns as any,
-            securityPostRequirements: c.securityPostRequirements as any,
-            serviceLevelAgreements: c.serviceLevelAgreements as any,
-            serviceCategoryIds: c.serviceCategoryIds as any,
-            agreedFee: Number(c.agreedFee),
-            currency: c.currency,
-            billingMethod: c.billingMethod,
-            billingFrequency: c.billingFrequency,
-            contractStatus: c.contractStatus as ContractStatus,
-            renewalHistory: (c.renewalHistory as any) || [],
-            createdAt: c.createdAt,
-            updatedAt: c.updatedAt,
-          };
+          return this.mapFromDb(c);
         }
-      } catch {
-        // Fallback
+      } catch (err) {
+        this.logger.error(
+          `Failed to fetch contract ${contractId} from PostgreSQL for pscId=${pscId}: ${(err as Error).message}`,
+        );
+        throw err;
       }
+
+      if (contractId === LEGACY_SEED_CONTRACT_ID && pscId === LEGACY_SEED_PSC_ID) {
+        const seedContract = this.contracts.get(contractId);
+        if (seedContract) {
+          return seedContract;
+        }
+      }
+
+      throw new NotFoundException(`Contract with ID ${contractId} not found in this PSC`);
     }
 
     const contract = this.contracts.get(contractId);
@@ -271,36 +321,49 @@ export class ContractsService {
       throw new BadRequestException('Renewal end date must be after current contract end date');
     }
 
-    contract.renewalHistory.push({
-      previousEndDate: contract.endDate,
-      renewedAt: new Date(),
-      renewedBy,
-    });
+    const updatedHistory = [
+      ...contract.renewalHistory,
+      {
+        previousEndDate: contract.endDate,
+        renewedAt: new Date(),
+        renewedBy,
+      },
+    ];
+    const updatedFee =
+      dto.revisedAgreedFee !== undefined ? dto.revisedAgreedFee : contract.agreedFee;
 
-    contract.endDate = newEnd;
-    if (dto.revisedAgreedFee !== undefined) {
-      contract.agreedFee = dto.revisedAgreedFee;
-    }
-    contract.contractStatus = ContractStatus.ACTIVE;
-    contract.updatedAt = new Date();
-
-    this.contracts.set(contractId, contract);
-
-    if (this.prisma?.isDbConnected) {
+    if (await this.isDbReady()) {
       try {
-        await this.prisma.pscContract.update({
+        const updatedRow = await this.prisma!.pscContract.update({
           where: { id: contractId },
           data: {
             endDate: newEnd,
-            agreedFee: contract.agreedFee,
+            agreedFee: updatedFee,
             contractStatus: 'ACTIVE',
-            renewalHistory: contract.renewalHistory as any,
+            renewalHistory: updatedHistory as any,
           },
         });
-      } catch {
-        // Fallback
+        const mapped = this.mapFromDb(updatedRow);
+        this.contracts.set(contractId, mapped);
+        return mapped;
+      } catch (err: any) {
+        if (err?.code === 'P2025' && contractId === LEGACY_SEED_CONTRACT_ID) {
+          // Legacy in-memory staging seed may not exist in PostgreSQL
+        } else {
+          this.logger.error(
+            `Failed to renew contract ${contractId} in PostgreSQL: ${err?.message || err}`,
+          );
+          throw err;
+        }
       }
     }
+
+    contract.renewalHistory = updatedHistory;
+    contract.endDate = newEnd;
+    contract.agreedFee = updatedFee;
+    contract.contractStatus = ContractStatus.ACTIVE;
+    contract.updatedAt = new Date();
+    this.contracts.set(contractId, contract);
 
     return contract;
   }
@@ -361,99 +424,92 @@ export class ContractsService {
       }
     }
 
-    contract.contractStatus = ContractStatus.TERMINATED;
-    contract.terminationReason = dto.terminationReason;
-    contract.terminatedAt = dto.effectiveDate ? new Date(dto.effectiveDate) : new Date();
-    contract.updatedAt = new Date();
+    const terminatedAt = dto.effectiveDate ? new Date(dto.effectiveDate) : new Date();
+    let persistedContract: Contract | undefined;
 
-    this.contracts.set(contractId, contract);
-
-    if (this.prisma?.isDbConnected) {
+    if (await this.isDbReady()) {
       try {
-        await this.prisma.pscContract.update({
+        const updatedRow = await this.prisma!.pscContract.update({
           where: { id: contractId },
           data: {
             contractStatus: 'TERMINATED',
-            terminationReason: contract.terminationReason,
-            terminatedAt: contract.terminatedAt,
+            terminationReason: dto.terminationReason,
+            terminatedAt,
           },
         });
-      } catch {
-        // Fallback
+        persistedContract = this.mapFromDb(updatedRow);
+      } catch (err: any) {
+        if (err?.code === 'P2025' && contractId === LEGACY_SEED_CONTRACT_ID) {
+          // Legacy in-memory staging seed may not exist in PostgreSQL
+        } else {
+          this.logger.error(
+            `Failed to terminate contract ${contractId} in PostgreSQL: ${err?.message || err}`,
+          );
+          throw err;
+        }
       }
     }
+
+    const updatedContract = persistedContract ?? contract;
+    updatedContract.contractStatus = ContractStatus.TERMINATED;
+    updatedContract.terminationReason = dto.terminationReason;
+    updatedContract.terminatedAt = terminatedAt;
+    updatedContract.updatedAt = new Date();
+    this.contracts.set(contractId, updatedContract);
 
     // Enforce Rule: Immediately revoke all active estate grants for this contract / estate
     const grants = (await this.grantsPort.listGrantsForPsc(pscId)) || [];
     const relatedGrants = grants.filter(
       (g) =>
-        (g.contractId === contractId || g.estateId === contract.estateId) &&
+        (g.contractId === contractId || g.estateId === updatedContract.estateId) &&
         g.status === GrantStatus.ACTIVE,
     );
     for (const g of relatedGrants) {
       await this.grantsPort.revokeGrant(
         g.id,
         'system-contract-termination',
-        `Contract ${contract.contractReference} terminated: ${dto.terminationReason}`,
+        `Contract ${updatedContract.contractReference} terminated: ${dto.terminationReason}`,
       );
     }
 
-    contract.handoverSummary = {
+    updatedContract.handoverSummary = {
       openIncidentsHandedOver,
       openCorrectiveActionsHandedOver,
       grantRevoked: relatedGrants.length > 0,
       handedOverAt: new Date(),
     };
-    this.contracts.set(contractId, contract);
+    this.contracts.set(contractId, updatedContract);
 
-    return contract;
+    return updatedContract;
   }
 
   async listContractsByEstate(estateId: string): Promise<Contract[]> {
-    const merged = new Map<string, Contract>();
-    if (this.prisma?.isDbConnected) {
+    if (await this.isDbReady()) {
       try {
-        const rows = await this.prisma.pscContract.findMany({
+        const rows = await this.prisma!.pscContract.findMany({
           where: { estateId },
           orderBy: { createdAt: 'desc' },
         });
-        for (const r of rows) {
-          const mapped: Contract = {
-            id: r.id,
-            pscId: r.pscId,
-            estateId: r.estateId,
-            contractReference: r.contractReference,
-            startDate: r.startDate,
-            endDate: r.endDate,
-            requiredGuardHeadcount: r.requiredGuardHeadcount,
-            shiftPatterns: (r.shiftPatterns as string[]) || [],
-            securityPostRequirements: (r.securityPostRequirements as any[]) || [],
-            serviceLevelAgreements: (r.serviceLevelAgreements as any) || {},
-            serviceCategoryIds: (r.serviceCategoryIds as string[]) || [],
-            agreedFee: Number(r.agreedFee),
-            currency: r.currency,
-            billingMethod: r.billingMethod,
-            billingFrequency: r.billingFrequency,
-            contractStatus: r.contractStatus as ContractStatus,
-            renewalHistory: (r.renewalHistory as any[]) || [],
-            terminationReason: r.terminationReason || undefined,
-            terminatedAt: r.terminatedAt || undefined,
-            createdAt: r.createdAt,
-            updatedAt: r.updatedAt,
-          };
-          merged.set(mapped.id, mapped);
-          this.contracts.set(mapped.id, mapped);
+        const mapped = rows.map((r) => this.mapFromDb(r));
+        if (
+          estateId === LEGACY_SEED_ESTATE_ID &&
+          !mapped.some((c) => c.id === LEGACY_SEED_CONTRACT_ID)
+        ) {
+          const seedContract = this.contracts.get(LEGACY_SEED_CONTRACT_ID);
+          if (seedContract) {
+            mapped.push(seedContract);
+          }
         }
-      } catch {
-        // Fallback
+        return mapped;
+      } catch (err) {
+        this.logger.error(
+          `Failed to list contracts by estateId=${estateId} from PostgreSQL: ${(err as Error).message}`,
+        );
+        throw err;
       }
     }
-    for (const c of this.contracts.values()) {
-      if (c.estateId === estateId && !merged.has(c.id)) {
-        merged.set(c.id, c);
-      }
-    }
-    return Array.from(merged.values());
+
+    return Array.from(this.contracts.values()).filter((c) => c.estateId === estateId);
   }
 
   async updateContractSlaTargets(
@@ -466,23 +522,37 @@ export class ContractsService {
     },
   ): Promise<Contract> {
     const contract = await this.findById(pscId, contractId);
-    contract.serviceLevelAgreements = {
+    const updatedSla = {
       ...contract.serviceLevelAgreements,
       ...sla,
     };
-    contract.updatedAt = new Date();
-    this.contracts.set(contractId, contract);
 
-    if (this.prisma?.isDbConnected) {
-      await this.prisma.pscContract
-        .update({
+    if (await this.isDbReady()) {
+      try {
+        const updatedRow = await this.prisma!.pscContract.update({
           where: { id: contractId },
           data: {
-            serviceLevelAgreements: contract.serviceLevelAgreements as any,
+            serviceLevelAgreements: updatedSla as any,
           },
-        })
-        .catch(() => {});
+        });
+        const mapped = this.mapFromDb(updatedRow);
+        this.contracts.set(contractId, mapped);
+        return mapped;
+      } catch (err: any) {
+        if (err?.code === 'P2025' && contractId === LEGACY_SEED_CONTRACT_ID) {
+          // Legacy in-memory staging seed may not exist in PostgreSQL
+        } else {
+          this.logger.error(
+            `Failed to update SLA targets for contract ${contractId} in PostgreSQL: ${err?.message || err}`,
+          );
+          throw err;
+        }
+      }
     }
+
+    contract.serviceLevelAgreements = updatedSla;
+    contract.updatedAt = new Date();
+    this.contracts.set(contractId, contract);
 
     return contract;
   }

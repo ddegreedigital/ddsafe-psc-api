@@ -593,6 +593,10 @@ const STATEMENTS = [
   );`,
   `CREATE UNIQUE INDEX IF NOT EXISTS "PscNdpaBreachIncident_breachReference_key" ON "PscNdpaBreachIncident"("breachReference");`,
   `CREATE INDEX IF NOT EXISTS "PscNdpaBreachIncident_pscId_status_idx" ON "PscNdpaBreachIncident"("pscId", "status");`,
+
+  // 5. Relax Hub Estate FK on PSC-owned PscContract and PscSite so PSCs can contract with non-Hub firms (banks, corporate branches, PscClientEstate)
+  `ALTER TABLE "PscContract" DROP CONSTRAINT IF EXISTS "PscContract_estateId_fkey";`,
+  `ALTER TABLE "PscSite" DROP CONSTRAINT IF EXISTS "PscSite_estateId_fkey";`,
 ];
 
 async function main() {
