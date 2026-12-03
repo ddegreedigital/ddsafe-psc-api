@@ -130,7 +130,7 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
   });
 
   // Criteria 1: A PSC registers successfully (Public endpoint)
-  it('1. PSC registers successfully in PENDING_VERIFICATION status and creates initial admin user', async () => {
+  it('1. PSC registers successfully, automatically runs QoreID CAC and NSCDC verification, and creates initial admin user', async () => {
     newPscAdminEmail = `david-${Date.now()}@alphashield.ng`;
     const res = await request(app.getHttpServer())
       .post('/api/v1/psc/register')
@@ -157,11 +157,13 @@ describe('DDSafe PSC Platform - Minimum End-to-End Acceptance Test (Section 6)',
 
     expect(res.body.success).toBe(true);
     expect(res.body.data.verificationStatus).toBe(
-      PscVerificationStatus.PENDING_VERIFICATION,
+      PscVerificationStatus.VERIFIED,
     );
     expect(res.body.data.verificationProvider).toBe('QoreId');
     expect(res.body.data.verificationProviderRef).toMatch(/^QORE-CAC-/);
     expect(res.body.data.cacVerification?.provider).toBe('QoreId');
+    expect(res.body.data.cacVerification?.status).toBe('VERIFIED');
+    expect(res.body.data.nscdcVerificationStatus).toBe('VERIFIED');
     expect(res.body.data.adminUser?.email).toBe(newPscAdminEmail);
     pscId = res.body.data.id;
   });

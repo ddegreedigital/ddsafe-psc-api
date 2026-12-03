@@ -34,6 +34,7 @@ import { ApiResponseDto } from '../../../common/dto/api-response.dto';
 import { Public } from '../../../common/decorators/public.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import { UserRole } from '../../../common/enums/role.enum';
+import { PscVerificationStatus } from '../../../common/enums/status.enum';
 
 @ApiTags('PSC Company & Activation')
 @ApiBearerAuth()
@@ -46,18 +47,22 @@ export class PscCompanyController {
   @ApiOperation({
     summary: 'Register PSC Company (Step 1)',
     description:
-      'Creates the PSC company record and initial Super Admin account. Initiates QoreID CAC verification and NSCDC background verification.',
+      'Creates the PSC company record and initial Super Admin account, then automatically runs QoreID CAC verification and NSCDC licence verification (falling back to PENDING_VERIFICATION only if QoreID is temporarily unavailable).',
   })
   @ApiResponse({
     status: 201,
-    description: 'PSC registered in PENDING_VERIFICATION status with QoreID CAC reference',
+    description:
+      'PSC registered and automatically verified via QoreID (or left in PENDING_VERIFICATION / REJECTED depending on verification outcome)',
   })
   async register(@Body() dto: RegisterPscDto) {
     const company = await this.pscCompanyService.register(dto);
-    return new ApiResponseDto(
-      company,
-      'PSC registration submitted. QoreID CAC verification initiated.',
-    );
+    const message =
+      company.verificationStatus === PscVerificationStatus.VERIFIED
+        ? 'PSC registered and verified successfully via QoreID.'
+        : company.verificationStatus === PscVerificationStatus.REJECTED
+          ? `PSC registered, but QoreID CAC verification was rejected: ${company.cacVerification?.rejectionReason || 'Unverified'}`
+          : 'PSC registration submitted. QoreID CAC verification is pending and can be retried.';
+    return new ApiResponseDto(company, message);
   }
 
   @Post(':id/verify-cac')
