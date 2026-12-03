@@ -1,7 +1,12 @@
 import { RosterService } from './roster.service';
 import { WorkforceService } from '../../workforce/services/workforce.service';
 import { BadRequestException, ConflictException } from '@nestjs/common';
-import { AssignmentStatus, EmploymentStatus, VettingStatus } from '../../../common/enums/status.enum';
+import {
+  AbsenceType,
+  AssignmentStatus,
+  EmploymentStatus,
+  VettingStatus,
+} from '../../../common/enums/status.enum';
 
 describe('RosterService - Allocation, Ineligibility & Double-Booking Collision Detection', () => {
   let rosterService: RosterService;
@@ -71,5 +76,60 @@ describe('RosterService - Allocation, Ineligibility & Double-Booking Collision D
         shiftEndTime: '2026-11-02T20:00:00.000Z',
       }),
     ).rejects.toThrow(ConflictException);
+  });
+
+  it('should preview and apply auto-generated roster and toggle attendance excuse', async () => {
+    const preview = await rosterService.previewAutoGenerateRoster(pscId, {
+      estateId: 'estate-oderasafe',
+      siteId: 'site-oderasafe-main',
+      contractId: 'contract-oderasafe-001',
+      startDate: '2026-12-01T00:00:00.000Z',
+      endDate: '2026-12-02T23:59:59.000Z',
+      shiftPatterns: ['DAY_12HR', 'NIGHT_12HR'],
+    });
+
+    expect(preview.totalRequiredSlots).toBe(4);
+    expect(preview.proposedCount).toBe(4);
+    expect(preview.uncoveredSlotsCount).toBe(0);
+
+    const applied = await rosterService.applyAutoGenerateRoster(
+      pscId,
+      {
+        estateId: 'estate-oderasafe',
+        siteId: 'site-oderasafe-main',
+        contractId: 'contract-oderasafe-001',
+        startDate: '2026-12-01T00:00:00.000Z',
+        endDate: '2026-12-02T23:59:59.000Z',
+        shiftPatterns: ['DAY_12HR', 'NIGHT_12HR'],
+      },
+      'supreme.guard@secureforce.ng',
+    );
+
+    expect(applied.createdCount).toBe(4);
+    expect(applied.skippedCount).toBe(0);
+
+    const firstShiftId = applied.createdShifts[0].id;
+    const excused = await rosterService.updateAttendanceExcuse(
+      pscId,
+      firstShiftId,
+      {
+        absenceType: AbsenceType.EXCUSED,
+        excuseReason: 'Hospital medical report verified',
+      },
+      'hr.manager@secureforce.ng',
+    );
+    expect(excused.absenceType).toBe(AbsenceType.EXCUSED);
+    expect(excused.excuseReason).toBe('Hospital medical report verified');
+
+    const unexcused = await rosterService.updateAttendanceExcuse(
+      pscId,
+      firstShiftId,
+      {
+        absenceType: AbsenceType.UNEXCUSED,
+        excuseReason: 'No valid documentation submitted',
+      },
+      'hr.manager@secureforce.ng',
+    );
+    expect(unexcused.absenceType).toBe(AbsenceType.UNEXCUSED);
   });
 });
