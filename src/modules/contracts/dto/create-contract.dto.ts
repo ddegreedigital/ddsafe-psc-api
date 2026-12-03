@@ -50,7 +50,11 @@ export class ContractSlaDto {
 }
 
 export class CreateContractDto {
-  @ApiProperty({ example: 'estate-oderasafe', description: 'Target Estate identifier or verified reference' })
+  @ApiProperty({
+    example: 'estate-oderasafe',
+    description:
+      'Target Estate, PSC CRM client estate/branch (PscClientEstate.id), or non-estate client/firm identifier (e.g., bank branch or corporate site)',
+  })
   @IsString()
   @IsNotEmpty()
   estateId: string;

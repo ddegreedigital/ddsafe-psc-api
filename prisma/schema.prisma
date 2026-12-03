@@ -653,8 +653,6 @@ model Estate {
   gates                     Gate[]
 
   // PSC Platform Extension Relations
-  pscContracts              PscContract[]
-  pscSites                  PscSite[]
   pscEstateGrants           PscEstateGrant[]
   pscRosterShifts           PscRosterShift[]
   pscDispatches             PscIncidentDispatch[]
@@ -2338,7 +2336,6 @@ model PscContract {
   updatedAt                 DateTime            @updatedAt
 
   psc                       PscCompany          @relation(fields: [pscId], references: [id], onDelete: Cascade)
-  estate                    Estate              @relation(fields: [estateId], references: [id], onDelete: Restrict)
   sites                     PscSite[]
   grants                    PscEstateGrant[]
   invoices                  PscInvoice[]
@@ -2362,7 +2359,6 @@ model PscSite {
 
   psc                 PscCompany    @relation(fields: [pscId], references: [id], onDelete: Cascade)
   contract            PscContract   @relation(fields: [contractId], references: [id], onDelete: Cascade)
-  estate              Estate        @relation(fields: [estateId], references: [id], onDelete: Restrict)
   @@index([pscId, estateId])
 }
 

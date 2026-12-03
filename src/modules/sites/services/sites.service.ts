@@ -1,9 +1,11 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
   SiteProfile,
@@ -19,8 +21,12 @@ import {
 import { EstateSyncService } from '../../psc-integration/services/estate-sync.service';
 import { ContractsService } from '../../contracts/services/contracts.service';
 
+const LEGACY_SEED_SITE_ID = 'site-oderasafe-main';
+const LEGACY_SEED_PSC_ID = 'psc-secureforce-001';
+
 @Injectable()
 export class SitesService {
+  private readonly logger = new Logger(SitesService.name);
   private sites: Map<string, SiteProfile> = new Map();
 
   constructor(
@@ -29,9 +35,9 @@ export class SitesService {
     @Optional() private readonly contractsService?: ContractsService,
   ) {
     // Seed sample site profile for OderaSafe Estate in memory
-    const defaultPscId = 'psc-secureforce-001';
+    const defaultPscId = LEGACY_SEED_PSC_ID;
     const seedSite: SiteProfile = {
-      id: 'site-oderasafe-main',
+      id: LEGACY_SEED_SITE_ID,
       pscId: defaultPscId,
       estateId: 'estate-oderasafe',
       contractId: 'contract-oderasafe-001',
@@ -86,6 +92,19 @@ export class SitesService {
     this.sites.set(seedSite.id, seedSite);
   }
 
+  private async isDbReady(): Promise<boolean> {
+    if (!this.prisma) {
+      return false;
+    }
+    if (this.prisma.isDbConnected) {
+      return true;
+    }
+    if (typeof this.prisma.ensureConnected === 'function') {
+      return this.prisma.ensureConnected();
+    }
+    return false;
+  }
+
   private mapFromDb(db: any): SiteProfile {
     return {
       id: db.id,
@@ -111,20 +130,23 @@ export class SitesService {
       throw new BadRequestException('At least one security post must be configured for the site');
     }
 
+    const estateId = dto.estateId.trim();
+    const dbReady = await this.isDbReady();
+
     if (this.contractsService) {
       const contract = await this.contractsService.findById(pscId, dto.contractId);
-      if (contract.estateId !== dto.estateId) {
+      if (contract.estateId !== estateId) {
         throw new BadRequestException(
-          `Contract ${dto.contractId} belongs to estate ${contract.estateId}, not ${dto.estateId}`,
+          `Contract ${dto.contractId} belongs to estate ${contract.estateId}, not ${estateId}`,
         );
       }
     }
 
     let dbCaps: { patrol?: boolean; incidents?: boolean; sos?: boolean } | undefined;
-    if (this.prisma?.isDbConnected) {
+    if (dbReady) {
       try {
-        const estate = await this.prisma.estate.findUnique({
-          where: { id: dto.estateId },
+        const estate = await this.prisma!.estate.findUnique({
+          where: { id: estateId },
           select: { settings: true },
         });
         const settingsObj = estate?.settings as Record<string, unknown> | null;
@@ -140,7 +162,7 @@ export class SitesService {
           };
         }
       } catch {
-        // Ignore if estate settings unavailable
+        // Ignore if estate settings unavailable (e.g. non-Hub client/firm)
       }
     }
 
@@ -164,7 +186,7 @@ export class SitesService {
       }
     }
 
-    const id = `site-${Date.now()}`;
+    const id = `site-${Date.now()}-${crypto.randomUUID().slice(0, 6)}`;
     const posts: SecurityPost[] = dto.securityPosts.map((p, idx) => ({
       id: `post-${Date.now()}-${idx + 1}`,
       postName: p.postName,
@@ -183,47 +205,62 @@ export class SitesService {
       }),
     );
 
-    const siteProfile: SiteProfile = {
-      id,
-      pscId,
-      estateId: dto.estateId,
-      contractId: dto.contractId,
-      siteName: dto.siteName,
-      address: dto.address,
-      securityPosts: posts,
-      patrolRequirements: {
-        frequencyHours: dto.patrolRequirements.frequencyHours,
-        mandatoryCheckpoints: checkpoints,
-        notes: dto.patrolRequirements.notes,
-      },
-      incidentEscalation: dto.incidentEscalation,
-      siteStatus: 'AWAITING_AUTHORIZATION',
-      createdAt: new Date(),
-      updatedAt: new Date(),
+    const patrolRequirements = {
+      frequencyHours: dto.patrolRequirements.frequencyHours,
+      mandatoryCheckpoints: checkpoints,
+      notes: dto.patrolRequirements.notes,
     };
 
-    this.sites.set(id, siteProfile);
-
-    if (this.prisma?.isDbConnected) {
+    let siteProfile: SiteProfile;
+    if (dbReady) {
       try {
-        await this.prisma.pscSite.create({
+        const created = await this.prisma!.pscSite.create({
           data: {
             id,
             pscId,
-            estateId: dto.estateId,
+            estateId,
             contractId: dto.contractId,
             siteName: dto.siteName,
             address: dto.address,
             securityPosts: posts as any,
-            patrolRequirements: siteProfile.patrolRequirements as any,
-            incidentEscalation: siteProfile.incidentEscalation as any,
+            patrolRequirements: patrolRequirements as any,
+            incidentEscalation: dto.incidentEscalation as any,
             siteStatus: 'AWAITING_AUTHORIZATION',
           },
         });
-      } catch {
-        // Fallback to in-memory
+        siteProfile = this.mapFromDb(created);
+      } catch (err: any) {
+        if (err?.code === 'P2003') {
+          this.logger.error(
+            `Foreign key violation creating site (pscId=${pscId}, contractId=${dto.contractId}, estateId=${estateId}): ${err.message}`,
+          );
+          throw new BadRequestException(
+            `Unable to create site: referenced PSC or contract (${dto.contractId}) does not exist`,
+          );
+        }
+        this.logger.error(
+          `Failed to persist site to PostgreSQL (pscId=${pscId}, contractId=${dto.contractId}): ${err?.message || err}`,
+        );
+        throw err;
       }
+    } else {
+      siteProfile = {
+        id,
+        pscId,
+        estateId,
+        contractId: dto.contractId,
+        siteName: dto.siteName,
+        address: dto.address,
+        securityPosts: posts,
+        patrolRequirements,
+        incidentEscalation: dto.incidentEscalation,
+        siteStatus: 'AWAITING_AUTHORIZATION',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
     }
+
+    this.sites.set(id, siteProfile);
 
     await this.estateSyncService?.enqueueSiteDetailsSync(siteProfile);
 
@@ -231,19 +268,20 @@ export class SitesService {
   }
 
   async listSites(pscId: string, estateId?: string): Promise<SiteProfile[]> {
-    if (this.prisma?.isDbConnected) {
+    if (await this.isDbReady()) {
       try {
         const where: any = { pscId };
         if (estateId) where.estateId = estateId;
-        const dbSites = await this.prisma.pscSite.findMany({
+        const dbSites = await this.prisma!.pscSite.findMany({
           where,
           orderBy: { createdAt: 'desc' },
         });
-        if (dbSites.length > 0) {
-          return dbSites.map((s) => this.mapFromDb(s));
-        }
-      } catch {
-        // Fallback
+        return dbSites.map((s) => this.mapFromDb(s));
+      } catch (err) {
+        this.logger.error(
+          `Failed to list sites from PostgreSQL for pscId=${pscId}: ${(err as Error).message}`,
+        );
+        throw err;
       }
     }
 
@@ -255,17 +293,29 @@ export class SitesService {
   }
 
   async findById(pscId: string, siteId: string): Promise<SiteProfile> {
-    if (this.prisma?.isDbConnected) {
+    if (await this.isDbReady()) {
       try {
-        const dbSite = await this.prisma.pscSite.findFirst({
+        const dbSite = await this.prisma!.pscSite.findFirst({
           where: { id: siteId, pscId },
         });
         if (dbSite) {
           return this.mapFromDb(dbSite);
         }
-      } catch {
-        // Fallback
+      } catch (err) {
+        this.logger.error(
+          `Failed to fetch site ${siteId} from PostgreSQL for pscId=${pscId}: ${(err as Error).message}`,
+        );
+        throw err;
       }
+
+      if (siteId === LEGACY_SEED_SITE_ID && pscId === LEGACY_SEED_PSC_ID) {
+        const seedSite = this.sites.get(siteId);
+        if (seedSite) {
+          return seedSite;
+        }
+      }
+
+      throw new NotFoundException(`Site with ID ${siteId} not found in this PSC`);
     }
 
     const site = this.sites.get(siteId);
@@ -277,20 +327,32 @@ export class SitesService {
 
   async updateStatus(pscId: string, siteId: string, status: SiteStatus): Promise<SiteProfile> {
     const site = await this.findById(pscId, siteId);
-    site.siteStatus = status;
-    site.updatedAt = new Date();
-    this.sites.set(siteId, site);
 
-    if (this.prisma?.isDbConnected) {
+    if (await this.isDbReady()) {
       try {
-        await this.prisma.pscSite.update({
+        const updatedRow = await this.prisma!.pscSite.update({
           where: { id: siteId },
           data: { siteStatus: status as any },
         });
-      } catch {
-        // Fallback
+        const mapped = this.mapFromDb(updatedRow);
+        this.sites.set(siteId, mapped);
+        await this.estateSyncService?.enqueueSiteDetailsSync(mapped);
+        return mapped;
+      } catch (err: any) {
+        if (err?.code === 'P2025' && siteId === LEGACY_SEED_SITE_ID) {
+          // Legacy in-memory staging seed may not exist in PostgreSQL
+        } else {
+          this.logger.error(
+            `Failed to update site ${siteId} status in PostgreSQL: ${err?.message || err}`,
+          );
+          throw err;
+        }
       }
     }
+
+    site.siteStatus = status;
+    site.updatedAt = new Date();
+    this.sites.set(siteId, site);
 
     await this.estateSyncService?.enqueueSiteDetailsSync(site);
 
@@ -310,20 +372,33 @@ export class SitesService {
       requiredGuardsPerShift: dto.requiredGuardsPerShift,
       shiftPatterns: dto.shiftPatterns,
     };
-    site.securityPosts.push(post);
-    site.updatedAt = new Date();
-    this.sites.set(siteId, site);
+    const updatedPosts = [...site.securityPosts, post];
 
-    if (this.prisma?.isDbConnected) {
+    if (await this.isDbReady()) {
       try {
-        await this.prisma.pscSite.update({
+        const updatedRow = await this.prisma!.pscSite.update({
           where: { id: siteId },
-          data: { securityPosts: site.securityPosts as any },
+          data: { securityPosts: updatedPosts as any },
         });
-      } catch {
-        // Fallback
+        const mapped = this.mapFromDb(updatedRow);
+        this.sites.set(siteId, mapped);
+        await this.estateSyncService?.enqueueSiteDetailsSync(mapped);
+        return mapped;
+      } catch (err: any) {
+        if (err?.code === 'P2025' && siteId === LEGACY_SEED_SITE_ID) {
+          // Legacy in-memory staging seed may not exist in PostgreSQL
+        } else {
+          this.logger.error(
+            `Failed to add security post to site ${siteId} in PostgreSQL: ${err?.message || err}`,
+          );
+          throw err;
+        }
       }
     }
+
+    site.securityPosts = updatedPosts;
+    site.updatedAt = new Date();
+    this.sites.set(siteId, site);
 
     await this.estateSyncService?.enqueueSiteDetailsSync(site);
 
@@ -343,20 +418,36 @@ export class SitesService {
       locationDescription: dto.locationDescription,
       gpsCoordinates: dto.gpsCoordinates,
     };
-    site.patrolRequirements.mandatoryCheckpoints.push(checkpoint);
-    site.updatedAt = new Date();
-    this.sites.set(siteId, site);
+    const updatedPatrol = {
+      ...site.patrolRequirements,
+      mandatoryCheckpoints: [...site.patrolRequirements.mandatoryCheckpoints, checkpoint],
+    };
 
-    if (this.prisma?.isDbConnected) {
+    if (await this.isDbReady()) {
       try {
-        await this.prisma.pscSite.update({
+        const updatedRow = await this.prisma!.pscSite.update({
           where: { id: siteId },
-          data: { patrolRequirements: site.patrolRequirements as any },
+          data: { patrolRequirements: updatedPatrol as any },
         });
-      } catch {
-        // Fallback
+        const mapped = this.mapFromDb(updatedRow);
+        this.sites.set(siteId, mapped);
+        await this.estateSyncService?.enqueueSiteDetailsSync(mapped);
+        return mapped;
+      } catch (err: any) {
+        if (err?.code === 'P2025' && siteId === LEGACY_SEED_SITE_ID) {
+          // Legacy in-memory staging seed may not exist in PostgreSQL
+        } else {
+          this.logger.error(
+            `Failed to add checkpoint to site ${siteId} in PostgreSQL: ${err?.message || err}`,
+          );
+          throw err;
+        }
       }
     }
+
+    site.patrolRequirements = updatedPatrol;
+    site.updatedAt = new Date();
+    this.sites.set(siteId, site);
 
     await this.estateSyncService?.enqueueSiteDetailsSync(site);
 
