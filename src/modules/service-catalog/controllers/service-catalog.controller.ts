@@ -29,6 +29,7 @@ export class ServiceCatalogController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -50,6 +51,7 @@ export class ServiceCatalogController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
     UserRole.SUPREME_GUARD,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
@@ -71,6 +73,7 @@ export class ServiceCatalogController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
     UserRole.SUPREME_GUARD,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
@@ -88,6 +91,7 @@ export class ServiceCatalogController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -108,6 +112,7 @@ export class ServiceCatalogController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({ summary: 'Deactivate Service Category' })
