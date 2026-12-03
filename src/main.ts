@@ -116,6 +116,7 @@ async function bootstrap() {
       .addTag('PSC Access Management', 'Estate Admin grants, scopes, expiry, and instant revocation (Steps 7 & 18)')
       .addTag('Client Portfolio', 'Authorized estates and operational status based strictly on active grants (Step 8)')
       .addTag('Cross-Estate Ops (Supreme Guard)', 'Cross-estate operations console across all authorized estates (Step 11)')
+      .addTag('Patrol GPS & Live Tracking', 'Per-estate patrol GPS switch and live guard coordinates feed')
       .addTag('Role Accounts (Inspectors, HR & Finance)', 'Manage Inspector, HR Manager, and Finance Manager role accounts')
       .addTag('File Uploads & Media Assets (Cloudflare R2)', 'Multipart uploads, magic-byte validation, and presigned R2 URLs')
       .addTag('Field Inspector Feedback', 'Field inspection scorecards, observations, and follow-up tracking')
