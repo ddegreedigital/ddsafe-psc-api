@@ -196,13 +196,13 @@ The backend strictly forbids PSC users from accessing resident personal or finan
   "privacyPolicyAccepted": true
 }
 ```
-* **Initial Status Returned:** `PENDING_VERIFICATION`
-* **Next Action:** Immediately prompts the user to verify CAC registration via QoreID.
+* **Status Returned:** Automatically runs QoreID CAC & NSCDC licence verification during registration (`VERIFIED` when valid, `REJECTED` if CAC checks fail, or `PENDING_VERIFICATION` only if QoreID is transiently unreachable).
+* **Next Action:** If `verificationStatus` is already `VERIFIED`, proceed to eligibility / onboarding. If `PENDING_VERIFICATION` or `REJECTED`, prompt the user to retry or update their RC number via `POST /api/v1/psc/:id/verify-cac`.
 
 ---
 
-#### 2. Verify CAC Registration via QoreID (Step 2)
-* **Screen:** `Company Verification Modal`
+#### 2. Verify / Retry CAC Registration via QoreID (Step 2)
+* **Screen:** `Company Verification Modal` (for retries, RC corrections, or upgrading to `premium` tier)
 * **Endpoint:** `POST /api/v1/psc/:id/verify-cac`
 * **Check Status:** `GET /api/v1/psc/:id/verification`
 

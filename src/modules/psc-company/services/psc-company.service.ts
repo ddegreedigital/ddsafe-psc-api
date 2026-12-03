@@ -3,6 +3,7 @@ import {
   ConflictException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
@@ -70,6 +71,7 @@ export interface PscCompany {
 
 @Injectable()
 export class PscCompanyService {
+  private readonly logger = new Logger(PscCompanyService.name);
   private companies: Map<string, PscCompany> = new Map();
   private companyMeta: Map<
     string,
@@ -287,7 +289,37 @@ export class PscCompanyService {
       unknown
     >;
 
-    await this.estateSyncService?.enqueueCompanySync(newCompany);
+    try {
+      const nscdcResult = await this.verifyNscdcLicence(id);
+      newCompany.nscdcVerificationStatus =
+        nscdcResult.nscdcVerificationStatus;
+    } catch (err) {
+      this.logger.warn(
+        `Automatic NSCDC licence verification failed during registration for PSC ${id}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    let syncedByVerification = false;
+    try {
+      const cacResult = await this.verifyCacWithQoreId(id);
+      newCompany.verificationStatus = cacResult.company.verificationStatus;
+      newCompany.verificationProvider = cacResult.company.verificationProvider;
+      newCompany.verificationProviderRef =
+        cacResult.company.verificationProviderRef;
+      newCompany.cacVerification = cacResult.cacVerification;
+      newCompany.eligibilityCheckedAt = cacResult.company.eligibilityCheckedAt;
+      newCompany.eligibleForMultiSite = cacResult.company.eligibleForMultiSite;
+      newCompany.recommendedTooling = cacResult.company.recommendedTooling;
+      syncedByVerification = true;
+    } catch (err) {
+      this.logger.warn(
+        `Automatic QoreID CAC verification failed during registration for PSC ${id}; keeping status as PENDING_VERIFICATION: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    if (!syncedByVerification) {
+      await this.estateSyncService?.enqueueCompanySync(newCompany);
+    }
 
     return newCompany;
   }
