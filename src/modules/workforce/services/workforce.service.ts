@@ -416,6 +416,16 @@ export class WorkforceService {
     return newGuard;
   }
 
+  async getOrGenerateInviteToken(pscId: string): Promise<{ pscId: string; inviteToken: string }> {
+    const cleanCode = pscId
+      .replace(/^psc-/i, '')
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .toUpperCase()
+      .slice(0, 8) || 'DEFAULT';
+    const inviteToken = `INV-PSC-${cleanCode}`;
+    return { pscId, inviteToken };
+  }
+
   async selfOnboard(pscId: string, dto: GuardSelfOnboardDto): Promise<GuardProfile> {
     // Basic verification of invite code
     if (!dto.inviteToken.startsWith('INV-')) {

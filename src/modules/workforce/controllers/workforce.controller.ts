@@ -55,6 +55,26 @@ export class WorkforceController {
     return new ApiResponseDto(guard, 'Guard profile created in workforce pool');
   }
 
+  @Post('invite-token')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.HR_MANAGER,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Generate or Fetch Guard Onboarding Invite Token',
+    description:
+      'Generates or fetches the company INV-... invitation token used by guards for self-onboarding.',
+  })
+  @ApiResponse({ status: 201, description: 'Invite token generated/fetched successfully' })
+  async getOrGenerateInviteToken(
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+  ) {
+    const result = await this.workforceService.getOrGenerateInviteToken(pscId);
+    return new ApiResponseDto(result, 'Guard onboarding invite token fetched');
+  }
+
   @Post('self-onboard')
   @Roles(
     UserRole.PSC_SUPER_ADMIN,
