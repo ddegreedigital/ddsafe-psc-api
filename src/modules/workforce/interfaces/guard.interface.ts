@@ -96,6 +96,9 @@ export interface GuardProfile {
   payroll?: PayrollDetails;
   isEligibleForDeployment: boolean;
   ineligibilityReasons: string[];
+  rejectionReason?: string;
+  reviewedAt?: Date;
+  reviewedBy?: string;
   createdAt: Date;
   updatedAt: Date;
 }

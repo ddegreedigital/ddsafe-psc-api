@@ -73,6 +73,13 @@ export class SitesController {
   }
 
   @Get()
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.INSPECTOR,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({
     summary: 'List Configured Sites',
     description: 'Retrieves all site deployment profiles for the PSC, optionally filtered by estate ID.',
@@ -91,6 +98,13 @@ export class SitesController {
   }
 
   @Get(':id')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.INSPECTOR,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
   @ApiOperation({ summary: 'Get Site Deployment Profile' })
   async getSite(
     @CurrentUser() user: CurrentUserPayload,

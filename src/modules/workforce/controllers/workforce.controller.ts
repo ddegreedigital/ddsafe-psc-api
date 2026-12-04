@@ -8,11 +8,20 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  CurrentUser,
+  CurrentUserPayload,
+} from '../../../common/decorators/current-user.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import { UserRole } from '../../../common/enums/role.enum';
 import { WorkforceService } from '../services/workforce.service';
 import { CreateGuardDto } from '../dto/create-guard.dto';
 import { GuardSelfOnboardDto } from '../dto/guard-self-onboard.dto';
+import {
+  ApproveGuardApplicationDto,
+  QueryGuardApplicationsDto,
+  RejectGuardApplicationDto,
+} from '../dto/guard-application.dto';
 import { IssueEquipmentDto, ReturnEquipmentDto } from '../dto/record-equipment.dto';
 import { RecordTrainingDto } from '../dto/record-training.dto';
 import { RecordScorecardDto } from '../dto/record-scorecard.dto';
@@ -113,6 +122,85 @@ export class WorkforceController {
       'Ineligible guards compliance report generated',
       { count: ineligible.length },
     );
+  }
+
+  @Get('applications')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.HR_MANAGER,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'List Guard Onboarding Applications Queue',
+    description:
+      'Lists self-onboarded guard applications pending HR/Admin review (defaults to PENDING_VETTING).',
+  })
+  async listApplications(
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Query() query: QueryGuardApplicationsDto,
+  ) {
+    const result = await this.workforceService.listApplications(pscId, query);
+    return new ApiResponseDto(result.applications, 'Guard applications fetched successfully', {
+      total: result.total,
+      page: result.page,
+      limit: result.limit,
+    });
+  }
+
+  @Patch('applications/:id/approve')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.HR_MANAGER,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Approve Self-Onboarded Guard Application',
+    description:
+      'Marks a pending guard application as VETTED and ACTIVE (or requested employment status) and recomputes deployment eligibility.',
+  })
+  async approveApplication(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') guardId: string,
+    @Body() dto: ApproveGuardApplicationDto,
+  ) {
+    const guard = await this.workforceService.approveApplication(
+      pscId,
+      guardId,
+      dto,
+      user?.email,
+    );
+    return new ApiResponseDto(guard, 'Guard application approved and eligibility recalculated');
+  }
+
+  @Patch('applications/:id/reject')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.HR_MANAGER,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Reject Self-Onboarded Guard Application',
+    description:
+      'Rejects a guard onboarding application with a review reason and marks the guard INACTIVE and ineligible for deployment.',
+  })
+  async rejectApplication(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') guardId: string,
+    @Body() dto: RejectGuardApplicationDto,
+  ) {
+    const guard = await this.workforceService.rejectApplication(
+      pscId,
+      guardId,
+      dto,
+      user?.email,
+    );
+    return new ApiResponseDto(guard, 'Guard application rejected');
   }
 
   @Get(':id')

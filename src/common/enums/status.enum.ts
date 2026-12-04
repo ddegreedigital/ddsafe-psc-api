@@ -64,3 +64,8 @@ export enum BillingUnit {
   FIXED_MONTHLY = 'FIXED_MONTHLY',
 }
 
+export enum AbsenceType {
+  EXCUSED = 'EXCUSED',
+  UNEXCUSED = 'UNEXCUSED',
+}
+

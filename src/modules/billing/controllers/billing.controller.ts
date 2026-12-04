@@ -22,7 +22,15 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { BillingService } from '../services/billing.service';
-import { GenerateInvoiceDto, RecordPaymentDto } from '../dto/invoice.dto';
+import {
+  GenerateInvoiceDto,
+  InvoiceWorkflowActionDto,
+  RecordPaymentDto,
+} from '../dto/invoice.dto';
+import {
+  CurrentUser,
+  CurrentUserPayload,
+} from '../../../common/decorators/current-user.decorator';
 import {
   InitializeInvoicePaymentDto,
   InitializeSubscriptionPaymentDto,
@@ -58,9 +66,95 @@ export class BillingController {
   async generateInvoice(
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Body() dto: GenerateInvoiceDto,
+    @CurrentUser() user?: CurrentUserPayload,
   ) {
-    const invoice = await this.billingService.generateInvoice(pscId, dto);
-    return new ApiResponseDto(invoice, 'Invoice generated and issued successfully');
+    const invoice = await this.billingService.generateInvoice(
+      user?.pscId || pscId,
+      dto,
+      user?.id,
+    );
+    return new ApiResponseDto(
+      invoice,
+      dto.asDraft
+        ? 'Draft invoice created successfully'
+        : 'Invoice generated and issued successfully',
+    );
+  }
+
+  @Patch('invoices/:id/submit')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Submit a DRAFT invoice for two-person approval',
+  })
+  async submitInvoice(
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') invoiceId: string,
+    @Body() dto: InvoiceWorkflowActionDto,
+    @CurrentUser() user?: CurrentUserPayload,
+  ) {
+    const invoice = await this.billingService.submitInvoice(
+      user?.pscId || pscId,
+      invoiceId,
+      user?.id || 'system-submitter',
+      dto,
+    );
+    return new ApiResponseDto(invoice, 'Invoice submitted for approval');
+  }
+
+  @Patch('invoices/:id/approve')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Approve a submitted invoice (two-person separation of duties enforced)',
+  })
+  async approveInvoice(
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') invoiceId: string,
+    @Body() dto: InvoiceWorkflowActionDto,
+    @CurrentUser() user?: CurrentUserPayload,
+  ) {
+    const invoice = await this.billingService.approveInvoice(
+      user?.pscId || pscId,
+      invoiceId,
+      user?.id || 'system-approver',
+      dto,
+    );
+    return new ApiResponseDto(invoice, 'Invoice approved');
+  }
+
+  @Patch('invoices/:id/issue')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Issue an approved invoice to the estate client',
+  })
+  async issueInvoice(
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') invoiceId: string,
+    @Body() dto: InvoiceWorkflowActionDto,
+    @CurrentUser() user?: CurrentUserPayload,
+  ) {
+    const invoice = await this.billingService.issueInvoice(
+      user?.pscId || pscId,
+      invoiceId,
+      user?.id || 'system-issuer',
+      dto,
+    );
+    return new ApiResponseDto(invoice, 'Invoice issued successfully');
   }
 
   @Get('invoices')

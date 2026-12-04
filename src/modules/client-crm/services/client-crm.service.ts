@@ -1,6 +1,15 @@
-import { Inject, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  Inject,
+  Injectable,
+  NotFoundException,
+  Optional,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import * as crypto from 'crypto';
+import { UserRole } from '../../../common/enums/role.enum';
 import { PrismaService } from '../../../common/prisma/prisma.service';
+import { AuthService } from '../../auth/services/auth.service';
 import { ContractsService } from '../../contracts/services/contracts.service';
 import {
   GRANTS_PORT,
@@ -14,6 +23,7 @@ import {
   CommDirection,
   CreateClientCommDto,
   CreateClientEstateDto,
+  CreateClientLoginDto,
   CreateClientOrgDto,
   CreateClientRatingDto,
   RespondClientRatingDto,
@@ -113,6 +123,7 @@ export class ClientCrmService {
     @Optional() private readonly prisma?: PrismaService,
     @Optional() private readonly contractsService?: ContractsService,
     @Optional() @Inject(GRANTS_PORT) private readonly grantsPort?: IGrantsPort,
+    @Optional() private readonly authService?: AuthService,
   ) {
     const defaultPscId = 'psc-secureforce-001';
     const seedClient: ClientOrgRecord = {
@@ -322,6 +333,51 @@ export class ClientCrmService {
         .catch(() => {});
     }
     return updated;
+  }
+
+  /**
+   * Provisions an ESTATE_ADMIN Client Portal login for a client organization
+   * via AuthService.inviteUser (DDSafe Identity Service onboarding).
+   */
+  async createClientLogin(
+    pscId: string,
+    clientId: string,
+    dto: CreateClientLoginDto,
+  ) {
+    if (!this.authService) {
+      throw new ServiceUnavailableException(
+        'AuthService is unavailable to provision client login',
+      );
+    }
+
+    const client = await this.getClient(pscId, clientId);
+    let estateId = dto.estateId?.trim();
+    if (!estateId) {
+      const estates = await this.listClientEstates(pscId);
+      const linked = estates.find((e) => e.clientId === clientId);
+      estateId = linked?.hubEstateId || linked?.id;
+    }
+    if (!estateId) {
+      throw new BadRequestException(
+        'estateId is required when the client organization has no linked estate',
+      );
+    }
+
+    const inviteResult = await this.authService.inviteUser(pscId, {
+      fullName: dto.fullName?.trim() || client.primaryContactName,
+      email: (dto.email?.trim() || client.primaryContactEmail).toLowerCase(),
+      phone: dto.phone?.trim() || client.primaryContactPhone,
+      jobTitle: dto.jobTitle?.trim() || 'Estate Administrator',
+      role: UserRole.ESTATE_ADMIN,
+      estateId,
+      password: dto.password,
+    });
+
+    return {
+      clientId,
+      estateId,
+      ...inviteResult,
+    };
   }
 
   // --- Client Estates ---

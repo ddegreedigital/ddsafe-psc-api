@@ -21,6 +21,8 @@ async function exportSwagger() {
       },
       'bearer',
     )
+    .addTag('Patrol GPS & Live Tracking', 'Per-estate patrol GPS switch and live guard coordinates feed')
+    .addTag('Patrol GPS & Live Tracking', 'Per-estate patrol GPS tracking toggle and live guard coordinates feed')
     .addTag('Role Accounts (Inspectors, HR & Finance)')
     .addTag('File Uploads & Media Assets (Cloudflare R2)')
     .addTag('Field Inspector Feedback')

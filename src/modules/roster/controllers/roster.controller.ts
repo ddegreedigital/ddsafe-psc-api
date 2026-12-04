@@ -1,12 +1,4 @@
-import {
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Param,
-  Post,
-  Query,
-} from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import {
   CurrentUser,
@@ -18,6 +10,7 @@ import { UserRole } from '../../../common/enums/role.enum';
 import { GrantScope } from '../../../common/enums/scope.enum';
 import { RosterService } from '../services/roster.service';
 import {
+  AutoGenerateRosterDto,
   CreateShiftAssignmentDto,
   FlagNoShowDto,
   PublishRosterDto,
@@ -25,6 +18,7 @@ import {
   RecordPatrolScanDto,
   ShiftCheckInDto,
   ShiftCheckOutDto,
+  UpdateAttendanceExcuseDto,
 } from '../dto/create-shift-assignment.dto';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
 
@@ -79,11 +73,59 @@ export class RosterController {
     return new ApiResponseDto(period, 'Roster published and coverage verified');
   }
 
+  @Post('auto-generate/preview')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @RequireScope(GrantScope.GUARDS)
+  @ApiOperation({
+    summary: 'Preview Auto-Generated Roster',
+    description:
+      'Generates a non-persisted shift schedule preview across site posts and eligible guards without double-booking.',
+  })
+  async previewAutoGenerate(
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Body() dto: AutoGenerateRosterDto,
+  ) {
+    const preview = await this.rosterService.previewAutoGenerateRoster(pscId, dto);
+    return new ApiResponseDto(preview, 'Auto-generated roster preview ready');
+  }
+
+  @Post('auto-generate/apply')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @RequireScope(GrantScope.GUARDS)
+  @ApiOperation({
+    summary: 'Apply Auto-Generated Roster',
+    description:
+      'Creates non-overlapping shift assignments across site posts and eligible guards for the requested date window.',
+  })
+  async applyAutoGenerate(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Body() dto: AutoGenerateRosterDto,
+  ) {
+    const result = await this.rosterService.applyAutoGenerateRoster(
+      pscId,
+      dto,
+      user?.email,
+    );
+    return new ApiResponseDto(result, 'Auto-generated roster applied');
+  }
+
   @Get('shifts')
   @Roles(
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.HR_MANAGER,
     UserRole.SUPER_GUARD,
     UserRole.GUARD,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
@@ -105,6 +147,7 @@ export class RosterController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.HR_MANAGER,
     UserRole.SUPER_GUARD,
     UserRole.GUARD,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
@@ -227,6 +270,35 @@ export class RosterController {
       user?.email,
     );
     return new ApiResponseDto(assignment, 'Shift flagged as NO_SHOW');
+  }
+
+  @Patch('shifts/:id/attendance-excuse')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.SUPREME_GUARD,
+    UserRole.HR_MANAGER,
+    UserRole.SUPER_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Mark Absence as Excused or Unexcused',
+    description:
+      'Toggles attendance absence classification (EXCUSED vs UNEXCUSED) with optional HR justification and document URL.',
+  })
+  async updateAttendanceExcuse(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') assignmentId: string,
+    @Body() dto: UpdateAttendanceExcuseDto,
+  ) {
+    const assignment = await this.rosterService.updateAttendanceExcuse(
+      pscId,
+      assignmentId,
+      dto,
+      user?.email,
+    );
+    return new ApiResponseDto(assignment, 'Shift attendance excuse status updated');
   }
 
   @Delete('shifts/:id')

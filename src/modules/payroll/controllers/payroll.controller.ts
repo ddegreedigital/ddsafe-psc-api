@@ -23,6 +23,7 @@ import {
   QueryPayrollRunsDto,
   RecalculatePayrollRunDto,
   RemitLedgerDto,
+  ReopenPayrollRunDto,
 } from '../dto/payroll.dto';
 import { PayrollService } from '../services/payroll.service';
 
@@ -151,6 +152,34 @@ export class PayrollController {
   ) {
     const result = await this.payrollService.markPaid(pscId, id, dto);
     return new ApiResponseDto(result, 'Payroll run marked as PAID');
+  }
+
+  @Patch('runs/:id/reopen')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary:
+      'Reopen an APPROVED or PAID payroll run for recalculation with an audit reason',
+  })
+  async reopenRun(
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') id: string,
+    @Body() dto: ReopenPayrollRunDto,
+    @CurrentUser() user: CurrentUserPayload,
+  ) {
+    const result = await this.payrollService.reopenRun(
+      user?.pscId || pscId,
+      id,
+      user?.id || 'system',
+      dto,
+    );
+    return new ApiResponseDto(
+      result,
+      'Payroll run reopened for recalculation',
+    );
   }
 
   @Get('runs/:id/payslips')

@@ -19,6 +19,7 @@ import {
   QueryPayrollRunsDto,
   RecalculatePayrollRunDto,
   RemitLedgerDto,
+  ReopenPayrollRunDto,
 } from '../dto/payroll.dto';
 import {
   calculateNigerianGuardPayroll,
@@ -80,6 +81,9 @@ export interface PayrollRunRecord {
   approvedAt?: Date;
   paidAt?: Date;
   paymentBatchRef?: string;
+  reopenReason?: string;
+  reopenedByUserId?: string;
+  reopenedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -761,6 +765,55 @@ export class PayrollService {
             status: PayrollRunStatus.PAID,
             paidAt: now,
             paymentBatchRef: dto.paymentBatchRef,
+          },
+        })
+        .catch(() => {});
+    }
+
+    return updatedRun;
+  }
+
+  async reopenRun(
+    pscId: string,
+    runId: string,
+    actorUserId: string,
+    dto: ReopenPayrollRunDto,
+  ) {
+    const run = await this.findRunHeader(pscId, runId);
+    if (
+      run.status !== PayrollRunStatus.APPROVED &&
+      run.status !== PayrollRunStatus.PAID
+    ) {
+      throw new BadRequestException(
+        `Only APPROVED or PAID payroll runs can be reopened (current: ${run.status})`,
+      );
+    }
+
+    const now = new Date();
+    const updatedRun: PayrollRunRecord = {
+      ...run,
+      status: PayrollRunStatus.CALCULATED,
+      approvedAt: undefined,
+      approvedByUserId: undefined,
+      paidAt: undefined,
+      paymentBatchRef: undefined,
+      reopenReason: dto.reason.trim(),
+      reopenedByUserId: actorUserId,
+      reopenedAt: now,
+      updatedAt: now,
+    };
+    this.runs.set(runId, updatedRun);
+
+    if (this.prisma?.isDbConnected) {
+      await this.prisma.pscPayrollRun
+        .update({
+          where: { id: runId },
+          data: {
+            status: PayrollRunStatus.CALCULATED,
+            approvedAt: null,
+            approvedByUserId: null,
+            paidAt: null,
+            paymentBatchRef: null,
           },
         })
         .catch(() => {});

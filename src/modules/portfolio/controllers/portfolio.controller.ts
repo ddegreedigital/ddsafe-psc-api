@@ -17,6 +17,8 @@ export class PortfolioController {
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.INSPECTOR,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
