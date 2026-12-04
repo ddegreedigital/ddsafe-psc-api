@@ -254,6 +254,7 @@ export class AuthService {
         return {
           ...tokens,
           authProvider: 'ddsafe-identity-service',
+          mustChangePassword: pscUser ? !pscUser.passwordChangedAt : false,
           user: pscUser ? this.sanitizeUser(pscUser) : principal,
         };
       } catch (identityErr) {
