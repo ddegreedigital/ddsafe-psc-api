@@ -1,4 +1,5 @@
 export type InvoiceStatus = 'DRAFT' | 'ISSUED' | 'PAID' | 'OVERDUE' | 'CANCELLED';
+export type InvoiceApprovalStage = 'DRAFT' | 'PENDING_APPROVAL' | 'APPROVED' | 'ISSUED';
 
 export interface InvoiceLineItem {
   description: string;
@@ -26,6 +27,14 @@ export interface Invoice {
   currency: string;
   dueDate: Date;
   status: InvoiceStatus;
+  approvalStage?: InvoiceApprovalStage;
+  createdByUserId?: string;
+  submittedByUserId?: string;
+  submittedAt?: Date;
+  approvedByUserId?: string;
+  approvedAt?: Date;
+  issuedByUserId?: string;
+  approvalNotes?: string;
   paymentMethod?: string;
   paymentReference?: string;
   paidAt?: Date;

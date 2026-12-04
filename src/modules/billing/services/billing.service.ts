@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -10,7 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import * as crypto from 'crypto';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { Invoice, InvoiceLineItem, InvoiceStatus } from '../interfaces/invoice.interface';
-import { GenerateInvoiceDto, RecordPaymentDto } from '../dto/invoice.dto';
+import { GenerateInvoiceDto, InvoiceWorkflowActionDto, RecordPaymentDto } from '../dto/invoice.dto';
 import { ContractsService } from '../../contracts/services/contracts.service';
 import { PaystackService } from './paystack.service';
 import { PscCompanyService } from '../../psc-company/services/psc-company.service';
@@ -85,6 +86,7 @@ export class BillingService {
   async generateInvoice(
     pscId: string,
     dto: GenerateInvoiceDto,
+    actorUserId?: string,
   ): Promise<Invoice> {
     // 1. Prevent duplicate invoice for same contract and billing cycle (spec line 436)
     if (this.prisma?.isDbConnected) {
@@ -158,6 +160,8 @@ export class BillingService {
     const invoiceNumber = `INV-${contract.contractReference}-${cleanPeriod}`;
     const id = `inv-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
 
+    const isDraft = Boolean(dto.asDraft);
+    const now = new Date();
     const invoice: Invoice = {
       id,
       pscId,
@@ -179,10 +183,13 @@ export class BillingService {
       balanceDue: totalAmount,
       currency: contract.currency || 'NGN',
       dueDate: new Date(dto.dueDate),
-      status: 'ISSUED',
-      issuedAt: new Date(),
-      createdAt: new Date(),
-      updatedAt: new Date(),
+      status: isDraft ? 'DRAFT' : 'ISSUED',
+      approvalStage: isDraft ? 'DRAFT' : 'ISSUED',
+      createdByUserId: actorUserId,
+      issuedAt: isDraft ? undefined : now,
+      issuedByUserId: isDraft ? undefined : actorUserId,
+      createdAt: now,
+      updatedAt: now,
     };
 
     this.invoices.set(id, invoice);
@@ -201,8 +208,100 @@ export class BillingService {
             taxAmount,
             totalAmount,
             dueDate: new Date(dto.dueDate),
-            status: 'ISSUED',
+            status: isDraft ? 'DRAFT' : 'ISSUED',
           },
+        });
+      } catch {
+        // Fallback
+      }
+    }
+
+    return invoice;
+  }
+
+  async submitInvoice(
+    pscId: string,
+    invoiceId: string,
+    actorUserId: string,
+    dto?: InvoiceWorkflowActionDto,
+  ): Promise<Invoice> {
+    const invoice = await this.findById(pscId, invoiceId);
+    const stage = invoice.approvalStage ?? invoice.status;
+    if (invoice.status !== 'DRAFT' || stage !== 'DRAFT') {
+      throw new BadRequestException(
+        `Invoice ${invoice.invoiceNumber} cannot be submitted from stage ${stage}`,
+      );
+    }
+
+    invoice.approvalStage = 'PENDING_APPROVAL';
+    invoice.submittedByUserId = actorUserId;
+    invoice.submittedAt = new Date();
+    if (dto?.notes) invoice.approvalNotes = dto.notes;
+    invoice.updatedAt = new Date();
+    this.invoices.set(invoiceId, invoice);
+    return invoice;
+  }
+
+  async approveInvoice(
+    pscId: string,
+    invoiceId: string,
+    actorUserId: string,
+    dto?: InvoiceWorkflowActionDto,
+  ): Promise<Invoice> {
+    const invoice = await this.findById(pscId, invoiceId);
+    const stage = invoice.approvalStage ?? invoice.status;
+    if (stage !== 'PENDING_APPROVAL') {
+      throw new BadRequestException(
+        `Invoice ${invoice.invoiceNumber} must be PENDING_APPROVAL before approval (current: ${stage})`,
+      );
+    }
+
+    if (
+      (invoice.submittedByUserId && invoice.submittedByUserId === actorUserId) ||
+      (invoice.createdByUserId && invoice.createdByUserId === actorUserId)
+    ) {
+      throw new ForbiddenException(
+        'Two-person approval required: the approver must be a different user from the creator/submitter',
+      );
+    }
+
+    invoice.approvalStage = 'APPROVED';
+    invoice.approvedByUserId = actorUserId;
+    invoice.approvedAt = new Date();
+    if (dto?.notes) invoice.approvalNotes = dto.notes;
+    invoice.updatedAt = new Date();
+    this.invoices.set(invoiceId, invoice);
+    return invoice;
+  }
+
+  async issueInvoice(
+    pscId: string,
+    invoiceId: string,
+    actorUserId: string,
+    dto?: InvoiceWorkflowActionDto,
+  ): Promise<Invoice> {
+    const invoice = await this.findById(pscId, invoiceId);
+    const stage = invoice.approvalStage ?? invoice.status;
+    if (stage !== 'APPROVED') {
+      throw new BadRequestException(
+        `Invoice ${invoice.invoiceNumber} must be APPROVED before issuing (current: ${stage})`,
+      );
+    }
+
+    const now = new Date();
+    invoice.status = 'ISSUED';
+    invoice.approvalStage = 'ISSUED';
+    invoice.issuedAt = now;
+    invoice.issuedByUserId = actorUserId;
+    if (dto?.notes) invoice.approvalNotes = dto.notes;
+    invoice.updatedAt = now;
+    this.invoices.set(invoiceId, invoice);
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscInvoice.update({
+          where: { id: invoiceId },
+          data: { status: 'ISSUED' },
         });
       } catch {
         // Fallback

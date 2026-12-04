@@ -10,6 +10,7 @@ import {
   IsString,
   Matches,
   Min,
+  MinLength,
   ValidateNested,
 } from 'class-validator';
 
@@ -103,4 +104,15 @@ export class QueryPayrollRunsDto {
   @IsOptional()
   @IsEnum(PayrollRunStatus)
   status?: PayrollRunStatus;
+}
+
+export class ReopenPayrollRunDto {
+  @ApiProperty({
+    example: 'Correction required for guard overtime hours before bank disbursement',
+    description: 'Mandatory audit reason for reopening an APPROVED or PAID payroll run',
+  })
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(5)
+  reason: string;
 }

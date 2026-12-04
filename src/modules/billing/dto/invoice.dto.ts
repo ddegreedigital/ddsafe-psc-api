@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsDateString, IsNotEmpty, IsNumber, IsOptional, IsPositive, IsString } from 'class-validator';
+import { IsBoolean, IsDateString, IsNotEmpty, IsNumber, IsOptional, IsPositive, IsString } from 'class-validator';
 
 export class GenerateInvoiceDto {
   @ApiProperty({ example: 'estate-oderasafe' })
@@ -25,6 +25,25 @@ export class GenerateInvoiceDto {
   @ApiProperty({ example: '2026-11-25T23:59:59.000Z', description: 'Invoice payment due date' })
   @IsDateString()
   dueDate: string;
+
+  @ApiPropertyOptional({
+    example: false,
+    description:
+      'When true, creates the invoice in DRAFT status for two-person submit -> approve -> issue workflow',
+  })
+  @IsOptional()
+  @IsBoolean()
+  asDraft?: boolean;
+}
+
+export class InvoiceWorkflowActionDto {
+  @ApiPropertyOptional({
+    example: 'Verified shift count and VAT calculation',
+    description: 'Optional audit notes for submit, approve, or issue step',
+  })
+  @IsOptional()
+  @IsString()
+  notes?: string;
 }
 
 export class RecordPaymentDto {

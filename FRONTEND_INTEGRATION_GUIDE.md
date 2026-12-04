@@ -306,8 +306,7 @@ The backend strictly forbids PSC users from accessing resident personal or finan
 ```json
 {
   "email": "admin@secureforce.ng",
-  "password": "SecureP@ssw0rd2026",
-  "product": "psc"
+  "password": "SecureP@ssw0rd2026"
 }
 ```
 
@@ -349,9 +348,9 @@ The backend strictly forbids PSC users from accessing resident personal or finan
 { "refreshToken": "eyJhbGciOiJSUzI1NiIs..." }
 ```
 
-#### 4. Invite PSC Team Member
-* **Screen:** `Team Settings -> Invite Member`
-* **Endpoint:** `POST /api/v1/auth/users` (Requires `PSC_SUPER_ADMIN`)
+#### 4. Invite PSC Team Member (or Client Portal `ESTATE_ADMIN`)
+* **Screen:** `Team Settings -> Invite Member` / `Client Portal -> Provision Login`
+* **Endpoint:** `POST /api/v1/auth/users` (Requires `PSC_SUPER_ADMIN` or `PSC_ADMIN`)
 ```json
 {
   "email": "supreme.guard@secureforce.ng",
@@ -361,6 +360,7 @@ The backend strictly forbids PSC users from accessing resident personal or finan
   "role": "SUPREME_GUARD"
 }
 ```
+* **Client Portal (`ESTATE_ADMIN`) provisioning:** Pass `"role": "ESTATE_ADMIN"` and `"estateId": "<estate-id>"` (required for `ESTATE_ADMIN`). Triggers DDSafe Identity Service email verification (`POST /api/v1/auth/email/verify`) and password setup (`POST /api/v1/auth/password/setup`).
 
 ---
 
@@ -911,7 +911,11 @@ The backend strictly forbids PSC users from accessing resident personal or finan
     "dueDate": "2026-11-25T23:59:59.000Z"
   }
   ```
-  *(Backend automatically applies 7.5% VAT and prevents duplicate invoices for the same cycle).*
+  *(Backend automatically applies 7.5% VAT and prevents duplicate invoices for the same cycle. Pass `"asDraft": true` to create a `DRAFT` invoice for two-person approval).*
+* **Two-Person Invoice Approval Workflow (Optional for Drafts):**
+  * Submit draft: `PATCH /api/v1/billing/invoices/:id/submit` (`{ "notes"?: "..." }`)
+  * Approve submitted invoice (different user required): `PATCH /api/v1/billing/invoices/:id/approve` (`{ "notes"?: "..." }`)
+  * Issue approved invoice: `PATCH /api/v1/billing/invoices/:id/issue` (`{ "notes"?: "..." }`)
 
 * **Initialize Paystack Checkout for Invoice:**  
   `POST /api/v1/billing/invoices/:id/initialize-payment`
@@ -1259,6 +1263,7 @@ If you prefer redirecting to the hosted Paystack checkout page:
 - **Calculate (`POST /psc/payroll/runs/:id/calculate`):** `{ "applyNhf": false, "adjustments": [...] }`
 - **Approve:** `PATCH /psc/payroll/runs/:id/approve`
 - **Mark Paid (`PATCH /psc/payroll/runs/:id/mark-paid`):** `{ "paymentBatchRef": "NIBSS-BATCH-202611-001" }`
+- **Reopen (`PATCH /psc/payroll/runs/:id/reopen`):** `{ "reason": "Correction required before disbursement" }` (reopens `APPROVED` or `PAID` run back to `CALCULATED` with audit reason)
 - **Payslips:** `GET /psc/payroll/runs/:id/payslips`, `GET /psc/payroll/payslips/:payslipId`
 - **Bank Schedule Export:** `GET /psc/payroll/runs/:id/bank-export?format=csv|json`
 - **Statutory Ledgers & Remittance:** `GET /psc/payroll/ledgers/paye`, `GET /psc/payroll/ledgers/pension`, `PATCH /psc/payroll/ledgers/:id/remit` with `{ "remittanceReference": "REM-LIRS-202611-8841", "receiptDocumentUrl": "..." }`.
@@ -1289,9 +1294,10 @@ If you prefer redirecting to the hosted Paystack checkout page:
 
 ### Client CRM, Estates, Comms & CSAT Ratings (`/psc/clients`, `/psc/estates`, `/psc/client-comms`, `/psc/client-ratings`)
 - **Enums:** `ClientType`: `RESIDENTIAL_ESTATE | CORPORATE | INDUSTRIAL | RETAIL | GOVERNMENT | HOSPITALITY`; `ClientStatus`: `PROSPECT | ONBOARDING | ACTIVE | SUSPENDED | CHURNED`; `ClientEstateOnboardingStatus`: `PROSPECT | CONTRACT_DRAFT | AWAITING_HUB_GRANT | ACTIVE | INACTIVE`; `CommChannel`: `EMAIL | PHONE | MEETING | WHATSAPP | SITE_VISIT | ESCALATION`; `CommDirection`: `INBOUND | OUTBOUND`.
-- **Clients (`GET / POST /psc/clients`, `GET / PATCH /psc/clients/:id`):**
+- **Clients (`GET / POST /psc/clients`, `GET / PATCH /psc/clients/:id`, `POST /psc/clients/:id/create-login`):**
   - **Create:** `{ organizationName, tradingName?, clientType, rcOrTinNumber?, primaryContactName, primaryContactEmail, primaryContactPhone, billingAddress, city, state, logoUrl?, accountManagerUserId?, status? }`.
   - **Update:** `{ organizationName?, tradingName?, primaryContactName?, primaryContactEmail?, primaryContactPhone?, billingAddress?, status?, accountManagerUserId? }`.
+  - **Create Client Portal Login (`POST /psc/clients/:id/create-login`):** `{ estateId?, email?, fullName?, phone?, jobTitle?, password? }` — provisions an `ESTATE_ADMIN` user bound to the client estate (defaults contact fields from the CRM record and estate from the first linked estate).
 - **Estates (`GET / POST /psc/estates`, `GET / PATCH /psc/estates/:id`):**
   - **Create:** `{ clientId?, hubEstateId?, branchOrEstateName, branchCode, address, city, state, totalUnitsOrHouses?, contactName, contactEmail, contactPhone, onboardingStatus? }`.
   - **Update:** `{ hubEstateId?, branchOrEstateName?, totalUnitsOrHouses?, contactName?, contactEmail?, contactPhone?, onboardingStatus? }`.

@@ -2,7 +2,7 @@ import { BillingService } from './billing.service';
 import { ContractsService } from '../../contracts/services/contracts.service';
 import { PaystackService } from './paystack.service';
 import { PscCompanyService } from '../../psc-company/services/psc-company.service';
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 describe('BillingService - Invoicing & Paystack Integration', () => {
@@ -268,5 +268,51 @@ describe('BillingService - Invoicing & Paystack Integration', () => {
     await expect(
       billingService.verifyInvoicePayment(pscId, invoiceB.id, checkoutA.reference),
     ).rejects.toThrow(BadRequestException);
+  });
+
+  it('should support two-person draft -> submit -> approve -> issue workflow and block self-approval', async () => {
+    const draft = await billingService.generateInvoice(
+      pscId,
+      {
+        estateId: 'estate-oderasafe',
+        contractId: 'contract-oderasafe-001',
+        billingPeriod: '2027-08',
+        dueDate: '2027-08-25T23:59:59.000Z',
+        asDraft: true,
+      },
+      'user-billing-001',
+    );
+    expect(draft.status).toBe('DRAFT');
+    expect(draft.approvalStage).toBe('DRAFT');
+
+    const submitted = await billingService.submitInvoice(
+      pscId,
+      draft.id,
+      'user-billing-001',
+      { notes: 'Ready for finance review' },
+    );
+    expect(submitted.approvalStage).toBe('PENDING_APPROVAL');
+
+    await expect(
+      billingService.approveInvoice(pscId, draft.id, 'user-billing-001'),
+    ).rejects.toThrow(ForbiddenException);
+
+    const approved = await billingService.approveInvoice(
+      pscId,
+      draft.id,
+      'user-finance-002',
+      { notes: 'Approved by finance manager' },
+    );
+    expect(approved.approvalStage).toBe('APPROVED');
+    expect(approved.approvedByUserId).toBe('user-finance-002');
+
+    const issued = await billingService.issueInvoice(
+      pscId,
+      draft.id,
+      'user-billing-001',
+    );
+    expect(issued.status).toBe('ISSUED');
+    expect(issued.approvalStage).toBe('ISSUED');
+    expect(issued.issuedAt).toBeInstanceOf(Date);
   });
 });

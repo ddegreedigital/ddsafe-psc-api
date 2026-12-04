@@ -10,7 +10,9 @@ import {
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
+  MinLength,
 } from 'class-validator';
 
 export enum ClientType {
@@ -392,4 +394,60 @@ export class RespondClientRatingDto {
   @IsString()
   @IsNotEmpty()
   pscResponse: string;
+}
+
+export class CreateClientLoginDto {
+  @ApiPropertyOptional({
+    example: 'estate-oderasafe',
+    description:
+      'Estate ID to bind to the ESTATE_ADMIN account. If omitted, resolves from the first estate linked to this client organization.',
+  })
+  @IsOptional()
+  @IsString()
+  estateId?: string;
+
+  @ApiPropertyOptional({
+    example: 'estate.admin@oderasafe.com',
+    description: 'Defaults to the client organization primaryContactEmail',
+  })
+  @IsOptional()
+  @IsEmail()
+  email?: string;
+
+  @ApiPropertyOptional({
+    example: 'Chief Emeka Nwosu',
+    description: 'Defaults to the client organization primaryContactName',
+  })
+  @IsOptional()
+  @IsString()
+  fullName?: string;
+
+  @ApiPropertyOptional({
+    example: '+2348091112233',
+    description: 'Defaults to the client organization primaryContactPhone',
+  })
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @ApiPropertyOptional({
+    example: 'Estate Administrator',
+    description: 'Defaults to "Estate Administrator"',
+  })
+  @IsOptional()
+  @IsString()
+  jobTitle?: string;
+
+  @ApiPropertyOptional({
+    example: 'TempPass#2026!',
+    minLength: 12,
+    maxLength: 128,
+    description:
+      'Optional initial password for local staging fallback before Identity Service credentials are live',
+  })
+  @IsOptional()
+  @IsString()
+  @MinLength(12)
+  @MaxLength(128)
+  password?: string;
 }
