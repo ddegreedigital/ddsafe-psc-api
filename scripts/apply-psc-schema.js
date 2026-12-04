@@ -597,6 +597,30 @@ const STATEMENTS = [
   // 5. Relax Hub Estate FK on PSC-owned PscContract and PscSite so PSCs can contract with non-Hub firms (banks, corporate branches, PscClientEstate)
   `ALTER TABLE "PscContract" DROP CONSTRAINT IF EXISTS "PscContract_estateId_fkey";`,
   `ALTER TABLE "PscSite" DROP CONSTRAINT IF EXISTS "PscSite_estateId_fkey";`,
+
+  // 6. Email delivery audit & idempotency table
+  `CREATE TABLE IF NOT EXISTS "PscEmailLog" (
+    "id" TEXT NOT NULL,
+    "pscId" TEXT,
+    "recipientEmail" TEXT NOT NULL,
+    "templateKey" TEXT NOT NULL,
+    "subject" TEXT NOT NULL,
+    "provider" TEXT NOT NULL,
+    "providerMessageId" TEXT,
+    "idempotencyKey" TEXT,
+    "status" TEXT NOT NULL DEFAULT 'QUEUED',
+    "errorMessage" TEXT,
+    "attempts" INTEGER NOT NULL DEFAULT 0,
+    "metadata" JSONB,
+    "sentAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "PscEmailLog_pkey" PRIMARY KEY ("id")
+  );`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "PscEmailLog_idempotencyKey_key" ON "PscEmailLog"("idempotencyKey");`,
+  `CREATE INDEX IF NOT EXISTS "PscEmailLog_pscId_status_idx" ON "PscEmailLog"("pscId", "status");`,
+  `CREATE INDEX IF NOT EXISTS "PscEmailLog_recipientEmail_idx" ON "PscEmailLog"("recipientEmail");`,
+  `CREATE INDEX IF NOT EXISTS "PscEmailLog_templateKey_idx" ON "PscEmailLog"("templateKey");`,
 ];
 
 async function main() {
