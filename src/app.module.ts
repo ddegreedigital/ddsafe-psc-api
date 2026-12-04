@@ -1,7 +1,9 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { EventEmitterModule } from '@nestjs/event-emitter';
 import { ScheduleModule } from '@nestjs/schedule';
 import { PrismaModule } from './common/prisma/prisma.module';
+import { NotificationsModule } from './modules/notifications/notifications.module';
 import { PscIntegrationModule } from './modules/psc-integration/psc-integration.module';
 import { AuthModule } from './modules/auth/auth.module';
 import { GrantsModule } from './modules/grants/grants.module';
@@ -40,8 +42,10 @@ import { ClientCrmModule } from './modules/client-crm/client-crm.module';
       isGlobal: true,
       envFilePath: '.env',
     }),
+    EventEmitterModule.forRoot(),
     ScheduleModule.forRoot(),
     PrismaModule,
+    NotificationsModule,
     PscIntegrationModule,
     AuthModule,
     HealthModule,

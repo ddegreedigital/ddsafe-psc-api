@@ -3056,3 +3056,25 @@ model PscNdpaBreachIncident {
   @@index([pscId, status])
 }
 
+model PscEmailLog {
+  id                String    @id @default(uuid())
+  pscId             String?
+  recipientEmail    String
+  templateKey       String
+  subject           String
+  provider          String
+  providerMessageId String?
+  idempotencyKey    String?   @unique
+  status            String    @default("QUEUED")
+  errorMessage      String?
+  attempts          Int       @default(0)
+  metadata          Json?
+  sentAt            DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([pscId, status])
+  @@index([recipientEmail])
+  @@index([templateKey])
+}
+

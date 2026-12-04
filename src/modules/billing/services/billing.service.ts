@@ -8,7 +8,9 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import * as crypto from 'crypto';
+import { NotificationEvents } from '../../notifications/events/notification-events';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { Invoice, InvoiceLineItem, InvoiceStatus } from '../interfaces/invoice.interface';
 import { GenerateInvoiceDto, InvoiceWorkflowActionDto, RecordPaymentDto } from '../dto/invoice.dto';
@@ -37,6 +39,7 @@ export class BillingService {
     @Optional() private readonly pscCompanyService?: PscCompanyService,
     @Optional() private readonly prisma?: PrismaService,
     @Optional() private readonly rosterService?: RosterService,
+    @Optional() private readonly eventEmitter?: EventEmitter2,
   ) {
     this.paystackServiceInstance =
       this.paystackService || new PaystackService(new ConfigService());
@@ -308,6 +311,24 @@ export class BillingService {
       }
     }
 
+    const recipientEmail = await this.resolveBillingRecipientEmail(
+      pscId,
+      invoice.estateId,
+    );
+    if (recipientEmail) {
+      this.eventEmitter?.emit(NotificationEvents.INVOICE_ISSUED, {
+        pscId,
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        estateId: invoice.estateId,
+        estateName: invoice.estateName,
+        recipientEmail,
+        totalAmount: invoice.totalAmount,
+        currency: invoice.currency,
+        dueDate: invoice.dueDate,
+      });
+    }
+
     return invoice;
   }
 
@@ -347,7 +368,63 @@ export class BillingService {
       }
     }
 
+    const recipientEmail = await this.resolveBillingRecipientEmail(
+      pscId,
+      invoice.estateId,
+    );
+    if (recipientEmail && invoice.paidAt) {
+      this.eventEmitter?.emit(NotificationEvents.INVOICE_PAID, {
+        pscId,
+        invoiceId: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        estateId: invoice.estateId,
+        estateName: invoice.estateName,
+        recipientEmail,
+        amountPaid: dto.amount,
+        currency: invoice.currency,
+        paymentMethod: dto.paymentMethod,
+        paymentReference: dto.paymentReference,
+        paidAt: invoice.paidAt,
+      });
+    }
+
     return invoice;
+  }
+
+  private async resolveBillingRecipientEmail(
+    pscId: string,
+    estateId: string,
+  ): Promise<string | undefined> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const clientEstate = await (this.prisma as any).pscClientEstate?.findFirst({
+          where: {
+            pscId,
+            OR: [{ hubEstateId: estateId }, { id: estateId }],
+          },
+          include: { client: true },
+        });
+        const clientEmail = clientEstate?.client?.primaryContactEmail;
+        if (typeof clientEmail === 'string' && clientEmail.includes('@')) {
+          return clientEmail.trim().toLowerCase();
+        }
+      } catch {
+        // Fallback to PSC company email
+      }
+    }
+
+    if (this.pscCompanyService) {
+      try {
+        const company = await this.pscCompanyService.findById(pscId);
+        if (company?.businessEmail && company.businessEmail.includes('@')) {
+          return company.businessEmail.trim().toLowerCase();
+        }
+      } catch {
+        // Ignore missing company
+      }
+    }
+
+    return undefined;
   }
 
   private mapFromDb(db: any): Invoice {
@@ -636,12 +713,27 @@ export class BillingService {
 
     this.settledReferences.add(reference);
 
-    let company = null;
+    let company: any = null;
     if (this.pscCompanyService) {
       company = await this.pscCompanyService.activateProduct(pscId, {
         billingFrequency,
         termsAccepted: true,
         paymentReference: reference,
+      });
+    }
+
+    const subEmail =
+      verification.customerEmail || company?.businessEmail || undefined;
+    if (subEmail) {
+      this.eventEmitter?.emit(NotificationEvents.SUBSCRIPTION_PAID, {
+        pscId,
+        legalCompanyName: company?.legalCompanyName,
+        recipientEmail: subEmail,
+        billingFrequency,
+        amountPaid: verification.amount,
+        currency: verification.currency || 'NGN',
+        paymentReference: reference,
+        paidAt: verification.paidAt || new Date(),
       });
     }
 

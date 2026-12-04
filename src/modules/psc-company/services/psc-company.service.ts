@@ -8,7 +8,9 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import * as crypto from 'crypto';
+import { NotificationEvents } from '../../notifications/events/notification-events';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { AuthService } from '../../auth/services/auth.service';
 import {
@@ -91,6 +93,7 @@ export class PscCompanyService {
     @Optional() qoreIdService?: QoreIdService,
     @Optional() private readonly estateSyncService?: EstateSyncService,
     @Optional() @Inject(GRANTS_PORT) private readonly grantsPort?: IGrantsPort,
+    @Optional() private readonly eventEmitter?: EventEmitter2,
   ) {
     this.qoreIdService = qoreIdService || new QoreIdService(this.configService);
     this.minQualifyingEstates = Number(
@@ -321,6 +324,13 @@ export class PscCompanyService {
       await this.estateSyncService?.enqueueCompanySync(newCompany);
     }
 
+    this.eventEmitter?.emit(NotificationEvents.PSC_REGISTERED, {
+      pscId: newCompany.id,
+      legalCompanyName: newCompany.legalCompanyName,
+      businessEmail: newCompany.businessEmail,
+      nscdcLicenceNumber: newCompany.nscdcLicenceNumber,
+    });
+
     return newCompany;
   }
 
@@ -533,6 +543,13 @@ export class PscCompanyService {
 
     await this.estateSyncService?.enqueueCompanySync(company);
 
+    this.eventEmitter?.emit(NotificationEvents.PSC_VERIFICATION_UPDATED, {
+      pscId: company.id,
+      legalCompanyName: company.legalCompanyName,
+      businessEmail: company.businessEmail,
+      verificationStatus: company.verificationStatus,
+    });
+
     return company;
   }
 
@@ -743,6 +760,13 @@ export class PscCompanyService {
     }
 
     await this.estateSyncService?.enqueueCompanySync(company);
+
+    this.eventEmitter?.emit(NotificationEvents.PSC_PRODUCT_ACTIVATED, {
+      pscId: company.id,
+      legalCompanyName: company.legalCompanyName,
+      businessEmail: company.businessEmail,
+      billingFrequency: dto.billingFrequency,
+    });
 
     return company;
   }
