@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import {
   IsArray,
   IsDateString,
+  IsIn,
   IsNotEmpty,
   IsNumber,
   IsOptional,
@@ -168,4 +169,31 @@ export class RequestContractTerminationDto {
   @IsOptional()
   @IsDateString()
   preferredEndDate?: string;
+}
+
+export class ReviewTerminationRequestDto {
+  @ApiProperty({
+    example: 'APPROVED',
+    enum: ['APPROVED', 'REJECTED'],
+    description: 'PSC Admin review decision for the termination request',
+  })
+  @IsIn(['APPROVED', 'REJECTED'])
+  status: 'APPROVED' | 'REJECTED';
+
+  @ApiPropertyOptional({
+    example: 'Termination approved effective end of billing cycle',
+    description: 'Optional review notes or rejection rationale',
+  })
+  @IsOptional()
+  @IsString()
+  reviewNotes?: string;
+
+  @ApiPropertyOptional({
+    example: '2026-12-31T23:59:59.000Z',
+    description:
+      'Optional effective termination date when APPROVED (defaults to request preferredEndDate or current timestamp)',
+  })
+  @IsOptional()
+  @IsDateString()
+  effectiveDate?: string;
 }

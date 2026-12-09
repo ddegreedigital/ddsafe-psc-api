@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Headers,
   HttpCode,
@@ -32,6 +33,10 @@ import {
 import type { QoreIdWebhookEvent } from '../interfaces/qoreid.interface';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
 import { Public } from '../../../common/decorators/public.decorator';
+import {
+  CurrentUser,
+  CurrentUserPayload,
+} from '../../../common/decorators/current-user.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import { UserRole } from '../../../common/enums/role.enum';
 import { PscVerificationStatus } from '../../../common/enums/status.enum';
@@ -179,6 +184,7 @@ export class PscCompanyController {
     UserRole.FINANCE_MANAGER,
     UserRole.HR_MANAGER,
     UserRole.INSPECTOR,
+    UserRole.ESTATE_ADMIN,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -186,7 +192,19 @@ export class PscCompanyController {
     description:
       'Retrieves current company profile, compliance details, and activation status.',
   })
-  async getProfile(@Param('id') pscId: string) {
+  async getProfile(
+    @Param('id') pscId: string,
+    @CurrentUser() user?: CurrentUserPayload,
+  ) {
+    if (
+      user?.principalType === 'ESTATE_ADMIN' &&
+      user.pscId &&
+      user.pscId !== pscId
+    ) {
+      throw new ForbiddenException(
+        'Access denied: Cannot inspect another PSC company profile',
+      );
+    }
     const company = await this.pscCompanyService.findById(pscId);
     return new ApiResponseDto(company, 'PSC company profile fetched');
   }
