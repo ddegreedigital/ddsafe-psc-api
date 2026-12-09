@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Param,
   Patch,
@@ -69,10 +70,106 @@ export class WorkforceController {
   })
   @ApiResponse({ status: 201, description: 'Invite token generated/fetched successfully' })
   async getOrGenerateInviteToken(
+    @CurrentUser() user: CurrentUserPayload,
     @Query('pscId') pscId: string = 'psc-secureforce-001',
   ) {
-    const result = await this.workforceService.getOrGenerateInviteToken(pscId);
+    const result = await this.workforceService.getOrGenerateInviteToken(
+      user?.pscId || pscId,
+    );
     return new ApiResponseDto(result, 'Guard onboarding invite token fetched');
+  }
+
+  @Get('invite-token')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.HR_MANAGER,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Fetch Guard Onboarding Invite Token',
+  })
+  async getInviteToken(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+  ) {
+    const result = await this.workforceService.getOrGenerateInviteToken(
+      user?.pscId || pscId,
+    );
+    return new ApiResponseDto(result, 'Guard onboarding invite token fetched');
+  }
+
+  @Post('invite-token/rotate')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.HR_MANAGER,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Rotate Guard Onboarding Invite Token',
+    description:
+      'Invalidates the previous guard invite token and issues a new INV-... token.',
+  })
+  async rotateInviteToken(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+  ) {
+    const result = await this.workforceService.rotateInviteToken(
+      user?.pscId || pscId,
+    );
+    return new ApiResponseDto(result, 'Guard onboarding invite token rotated');
+  }
+
+  @Delete('invite-token')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.HR_MANAGER,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Revoke & Rotate Guard Onboarding Invite Token',
+  })
+  async revokeAndRotateInviteToken(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+  ) {
+    const result = await this.workforceService.rotateInviteToken(
+      user?.pscId || pscId,
+    );
+    return new ApiResponseDto(
+      result,
+      'Guard onboarding invite token revoked and rotated',
+    );
+  }
+
+  @Get('trainings')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.HR_MANAGER,
+    UserRole.SUPREME_GUARD,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'List All Guard Training & Certification Records',
+  })
+  async listAllGuardTrainings(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Query('guardId') guardId?: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+  ) {
+    const records = await this.workforceService.listAllTrainings(
+      user?.pscId || pscId,
+      { guardId, status, search },
+    );
+    return new ApiResponseDto(
+      records,
+      'Guard training records fetched successfully',
+    );
   }
 
   @Post('self-onboard')
