@@ -828,21 +828,21 @@ The backend strictly forbids PSC users from accessing resident personal or finan
   ```
 * **List Synchronized Site Details:** `GET /api/v1/psc/site-details?estateId=estate-oderasafe`
 
-#### 3. Supreme Guard SOS Backup Inbox (`SUPREME_GUARD` only)
-* **Screen:** `Supreme Guard -> SOS Backup Inbox`
+#### 3. PSC SOS Backup Inbox (`SUPREME_GUARD`, `PSC_SUPER_ADMIN` & `PSC_ADMIN` read-only; `SUPREME_GUARD` action)
+* **Screen:** `Supreme Guard -> SOS Backup Inbox` / `Operations & Notifications -> SOS Inbox`
 * **Polling Guidance:** Poll `GET /api/v1/psc/sos/inbox` every **10–15 seconds** while the Operations Console is open.
-* **List Inbox:** `GET /api/v1/psc/sos/inbox?status=PENDING`
-* **Get Single Item:** `GET /api/v1/psc/sos/inbox/:itemId`
-  - Every read re-verifies the PSC company, Supreme Guard membership, and estate grant expiry/revocation.
+* **List Inbox (`SUPREME_GUARD`, `PSC_SUPER_ADMIN`, `PSC_ADMIN`):** `GET /api/v1/psc/sos/inbox?status=PENDING`
+* **Get Single Item (`SUPREME_GUARD`, `PSC_SUPER_ADMIN`, `PSC_ADMIN`):** `GET /api/v1/psc/sos/inbox/:itemId`
+  - Every read re-verifies the PSC company, user membership, and estate grant expiry/revocation.
   - `location` is returned only when the grant includes `SOS_LOCATION`.
   - `relatedIncident` is returned **only** when the grant also includes `INCIDENTS`.
-* **Acknowledge Request:** `POST /api/v1/psc/sos/inbox/:itemId/acknowledge`
+* **Acknowledge Request (`SUPREME_GUARD` only):** `POST /api/v1/psc/sos/inbox/:itemId/acknowledge`
   ```json
   {
     "note": "Supreme Guard console acknowledged request; verifying nearest patrol unit."
   }
   ```
-* **Record Backup Dispatch / Coordination:** `POST /api/v1/psc/sos/inbox/:itemId/dispatch`
+* **Record Backup Dispatch / Coordination (`SUPREME_GUARD` only):** `POST /api/v1/psc/sos/inbox/:itemId/dispatch`
   ```json
   {
     "backupGuardId": "guard-001",
@@ -1126,9 +1126,11 @@ If you prefer redirecting to the hosted Paystack checkout page:
 
 | Role | Confirmed Permitted Endpoints |
 |---|---|
-| `INSPECTOR` | `GET /portfolio`, `GET /sites`, `GET /sites/:id`, `POST / GET / PATCH /audits*`, `GET / POST / PATCH /psc/inspector-feedback*`, `GET /psc/firearms*`, `POST /psc/firearms/inspections`, `GET /psc/sla*`, `GET / POST /psc/sla-breaches*`, `GET /psc/ndpa/checklist`, `GET /psc/estates*`, `GET /psc/client-ratings`, `GET /patrols/gps-switch`, `GET /patrols/live-positions`, `GET /roster/shifts*` |
-| `HR_MANAGER` | `POST / GET / PATCH /workforce/guards*` (including `applications`, `approve`, `reject`, `equipment`, `trainings`, `scorecards`), `GET / POST / PATCH /psc/candidates*`, `GET / POST / PATCH /psc/leaves*`, `GET / POST / PATCH /psc/overtime*`, `GET / POST / PATCH /psc/welfare*`, `GET /psc/payroll/runs*`, `GET /psc/payroll/payslips*`, `GET /psc/ndpa/checklist`, `GET /roster/shifts*`, `PATCH /roster/shifts/:id/attendance-excuse` |
-| `FINANCE_MANAGER` | `GET / POST / PATCH /billing/invoices*`, `GET / POST / PATCH /psc/payroll*` (runs, calculate, approve, mark-paid, payslips, bank-export, paye/pension ledgers, remit), `POST / GET /contracts*`, `POST / GET / PATCH / DELETE /services*`, `GET /portfolio`, `GET / POST /psc/overtime*` (list, approve, reject), `GET /psc/clients` |
+| `INSPECTOR` | `GET /psc/:id`, `GET /portfolio`, `GET /sites`, `GET /sites/:id`, `GET /workforce/guards`, `GET /workforce/guards/:id`, `GET /contracts`, `GET /contracts/expiring`, `GET /contracts/:id`, `POST / GET / PATCH /audits*`, `GET / POST / PATCH /psc/inspector-feedback*`, `GET /psc/firearms*`, `POST /psc/firearms/inspections`, `GET /psc/sla*`, `GET / POST /psc/sla-breaches*`, `GET /psc/ndpa/checklist`, `GET /psc/estates*`, `GET /psc/client-ratings`, `GET /patrols/gps-switch`, `GET /patrols/live-positions`, `GET /roster/shifts*` |
+| `HR_MANAGER` | `GET /psc/:id`, `POST / GET / PATCH /workforce/guards*` (including `applications`, `approve`, `reject`, `equipment`, `trainings`, `scorecards`), `GET /contracts`, `GET /contracts/expiring`, `GET /contracts/:id`, `GET /sites`, `GET /sites/:id`, `GET / POST / PATCH /psc/candidates*`, `GET / POST / PATCH /psc/leaves*`, `GET / POST / PATCH /psc/overtime*`, `GET / POST / PATCH /psc/welfare*`, `GET /psc/payroll/runs*`, `GET /psc/payroll/payslips*`, `GET /psc/ndpa/checklist`, `GET /roster/shifts*`, `PATCH /roster/shifts/:id/attendance-excuse` |
+| `FINANCE_MANAGER` | `GET /psc/:id`, `GET / POST / PATCH /billing/invoices*`, `GET /billing/transactions`, `GET /workforce/guards`, `GET /workforce/guards/:id`, `GET / POST / PATCH /psc/payroll*` (runs, calculate, approve, mark-paid, payslips, bank-export, paye/pension ledgers, remit), `POST / GET /contracts*`, `POST / GET / PATCH / DELETE /services*`, `GET /portfolio`, `GET / POST /psc/overtime*` (list, approve, reject), `GET /psc/clients` |
+
+> **Client Portal (`ESTATE_ADMIN`) Scope Note:** `ESTATE_ADMIN` tokens remain strictly estate-scoped and cannot call `/api/v1/psc/:id` or internal PSC-wide endpoints (`/roster/shifts`, `/workforce/guards`, `/incidents`, `/billing/invoices`, `PATCH /contracts/:id/terminate`). Use the estate-scoped endpoints under `/api/v1/client/*` and `POST /api/v1/contracts/:id/request-termination` (plus `GET /psc/sla*`, `GET /psc/sla-breaches*`, `GET / POST /psc/client-ratings`, and `GET /estates/:estateId/audit-trail`).
 
 ---
 

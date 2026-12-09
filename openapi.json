@@ -7096,6 +7096,18 @@
             }
           },
           {
+            "name": "accessResult",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "ALLOWED",
+                "DENIED"
+              ],
+              "type": "string"
+            }
+          },
+          {
             "name": "resourceRequested",
             "required": false,
             "in": "query",
@@ -7140,18 +7152,6 @@
             "required": false,
             "in": "query",
             "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "accessResult",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "enum": [
-                "ALLOWED",
-                "DENIED"
-              ],
               "type": "string"
             }
           }
@@ -8756,7 +8756,7 @@
     },
     "/psc/{id}/verify-nscdc": {
       "post": {
-        "description": "Validates NSCDC licence number and expiry compliance for the PSC company.",
+        "description": "Validates NSCDC licence number format and expiry compliance and queues it for manual D-Degree Admin verification.",
         "operationId": "PscCompanyController_verifyNscdc",
         "parameters": [
           {
@@ -8778,7 +8778,7 @@
             "bearer": []
           }
         ],
-        "summary": "Verify PSC NSCDC Licence Certification (Step 1 & 2)",
+        "summary": "Validate PSC NSCDC Licence Certification (Step 1 & 2)",
         "tags": [
           "PSC Company & Activation"
         ]
@@ -9075,14 +9075,6 @@
         "operationId": "PscSosController_listInbox",
         "parameters": [
           {
-            "name": "authorization",
-            "required": true,
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "status",
             "required": false,
             "in": "query",
@@ -9093,6 +9085,14 @@
                 "DISPATCHED",
                 "RESOLVED"
               ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "required": true,
+            "in": "header",
+            "schema": {
               "type": "string"
             }
           }
@@ -9107,7 +9107,7 @@
             "bearer": []
           }
         ],
-        "summary": "List PSC SOS Backup Inbox (Supreme Guard & PSC Super-Admin)",
+        "summary": "List PSC SOS Backup Inbox (Supreme Guard, PSC Super-Admin & PSC Admin)",
         "tags": [
           "PSC SOS Backup & Access Requests"
         ]
@@ -9137,7 +9137,7 @@
             "bearer": []
           }
         ],
-        "summary": "Get Single SOS Backup Inbox Item (Supreme Guard & PSC Super-Admin)",
+        "summary": "Get Single SOS Backup Inbox Item (Supreme Guard, PSC Super-Admin & PSC Admin)",
         "tags": [
           "PSC SOS Backup & Access Requests"
         ]
@@ -9564,6 +9564,36 @@
           }
         ],
         "summary": "Manual Verification Override (D-Degree Admin)",
+        "tags": [
+          "Platform Admin (D-Degree)"
+        ]
+      }
+    },
+    "/admin/psc/{id}/verify-nscdc": {
+      "patch": {
+        "description": "Manually approves (VERIFIED) or rejects (REJECTED) a PSC NSCDC operating licence after compliance review. Requires D_DEGREE_INTERNAL_ADMIN role.",
+        "operationId": "AdminController_reviewNscdcVerification",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Manual NSCDC Licence Verification Review (D-Degree Admin)",
         "tags": [
           "Platform Admin (D-Degree)"
         ]

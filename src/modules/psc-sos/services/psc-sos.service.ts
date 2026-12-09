@@ -552,8 +552,8 @@ export class PscSosService {
   private async verifyInboxReadAccess(user: CurrentUserPayload): Promise<void> {
     await this.verifyPscSosUserAccess(
       user,
-      [UserRole.SUPREME_GUARD, UserRole.PSC_SUPER_ADMIN],
-      'Access denied: Active PSC Supreme Guard or Super-Admin membership is required',
+      [UserRole.SUPREME_GUARD, UserRole.PSC_SUPER_ADMIN, UserRole.PSC_ADMIN],
+      'Access denied: Active PSC Supreme Guard, Super-Admin, or Admin membership is required',
     );
   }
 

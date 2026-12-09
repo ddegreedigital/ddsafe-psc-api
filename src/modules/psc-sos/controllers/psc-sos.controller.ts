@@ -227,9 +227,13 @@ export class PscSosController {
   }
 
   @Get('sos/inbox')
-  @Roles(UserRole.SUPREME_GUARD, UserRole.PSC_SUPER_ADMIN)
+  @Roles(
+    UserRole.SUPREME_GUARD,
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+  )
   @ApiOperation({
-    summary: 'List PSC SOS Backup Inbox (Supreme Guard & PSC Super-Admin)',
+    summary: 'List PSC SOS Backup Inbox (Supreme Guard, PSC Super-Admin & PSC Admin)',
     description:
       'Re-checks active PSC company, user membership, grant expiry, and SOS_LOCATION scope on every read. Strips relatedIncident unless INCIDENTS is also granted.',
   })
@@ -248,10 +252,14 @@ export class PscSosController {
   }
 
   @Get('sos/inbox/:itemId')
-  @Roles(UserRole.SUPREME_GUARD, UserRole.PSC_SUPER_ADMIN)
+  @Roles(
+    UserRole.SUPREME_GUARD,
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+  )
   @ApiParam({ name: 'itemId', description: 'SOS Inbox Item ID' })
   @ApiOperation({
-    summary: 'Get Single SOS Backup Inbox Item (Supreme Guard & PSC Super-Admin)',
+    summary: 'Get Single SOS Backup Inbox Item (Supreme Guard, PSC Super-Admin & PSC Admin)',
   })
   async getInboxItem(
     @CurrentUser() user: CurrentUserPayload,

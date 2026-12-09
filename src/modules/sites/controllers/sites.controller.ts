@@ -77,6 +77,7 @@ export class SitesController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.HR_MANAGER,
     UserRole.INSPECTOR,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
@@ -102,6 +103,7 @@ export class SitesController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.HR_MANAGER,
     UserRole.INSPECTOR,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
