@@ -373,7 +373,7 @@ export class PscSosService {
     status?: PscSosInboxStatus,
     bearerToken?: string,
   ): Promise<PscSosInboxItem[]> {
-    await this.verifySupremeGuardAccess(user);
+    await this.verifyInboxReadAccess(user);
 
     if (this.estateApiClient.isRemoteSyncEnabled && bearerToken) {
       const remoteResponse = await this.estateApiClient.fetchSosInboxAsUser(
@@ -414,7 +414,7 @@ export class PscSosService {
     user: CurrentUserPayload,
     itemId: string,
   ): Promise<PscSosInboxItem> {
-    await this.verifySupremeGuardAccess(user);
+    await this.verifyInboxReadAccess(user);
 
     const item = this.findInboxItemOrThrow(user.pscId!, itemId);
     const filtered = await this.filterItemByGrant(
@@ -549,17 +549,35 @@ export class PscSosService {
     return this.applyScopeRedaction(item, grant);
   }
 
+  private async verifyInboxReadAccess(user: CurrentUserPayload): Promise<void> {
+    await this.verifyPscSosUserAccess(
+      user,
+      [UserRole.SUPREME_GUARD, UserRole.PSC_SUPER_ADMIN],
+      'Access denied: Active PSC Supreme Guard or Super-Admin membership is required',
+    );
+  }
+
   private async verifySupremeGuardAccess(
     user: CurrentUserPayload,
+  ): Promise<void> {
+    await this.verifyPscSosUserAccess(
+      user,
+      [UserRole.SUPREME_GUARD],
+      'Access denied: Active PSC Supreme Guard membership is required',
+    );
+  }
+
+  private async verifyPscSosUserAccess(
+    user: CurrentUserPayload,
+    allowedRoles: UserRole[],
+    roleDenialMessage: string,
   ): Promise<void> {
     if (
       user.principalType !== 'PSC_USER' ||
       !user.pscId ||
-      !user.roles.includes(UserRole.SUPREME_GUARD)
+      !user.roles.some((r) => allowedRoles.includes(r))
     ) {
-      throw new ForbiddenException(
-        'Access denied: Active PSC Supreme Guard membership is required',
-      );
+      throw new ForbiddenException(roleDenialMessage);
     }
 
     const company = await this.pscCompanyService.findById(user.pscId);
@@ -573,13 +591,9 @@ export class PscSosService {
     }
 
     const dbUser = await this.authService.findById(user.id);
-    if (
-      !dbUser ||
-      !dbUser.isActive ||
-      dbUser.role !== UserRole.SUPREME_GUARD
-    ) {
+    if (!dbUser || !dbUser.isActive || !allowedRoles.includes(dbUser.role)) {
       throw new ForbiddenException(
-        'Access denied: Supreme Guard membership is suspended or revoked',
+        'Access denied: PSC membership is suspended, revoked, or lacks required SOS role',
       );
     }
   }
