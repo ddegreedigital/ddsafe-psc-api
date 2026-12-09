@@ -27,6 +27,8 @@
 6. [Ready-to-Use Frontend API Client (TypeScript + Axios)](#6-ready-to-use-frontend-api-client-typescript--axios)
 7. [Paystack Payment Gateway Integration (Web / Mobile)](#7-paystack-payment-gateway-integration-web--mobile)
 8. [Critical Business Rules & Common Pitfalls](#8-critical-business-rules--common-pitfalls)
+9. [Phase 10 — Extended HR, Payroll, Armory, NDPA 2023, SLA, Uploads, Client CRM & RBAC](#9-phase-10--extended-hr-payroll-armory-ndpa-2023-sla-uploads-client-crm--rbac)
+   - [Phase 11 — Client Portal (`/client/*`), In-App Notifications, User Deactivation, Invite Token Rotation, Global Trainings & SOS RBAC](#phase-11--client-portal-client-in-app-notifications-user-deactivation-invite-token-rotation-global-trainings--sos-rbac)
 
 ---
 
@@ -1310,6 +1312,67 @@ If you prefer redirecting to the hosted Paystack checkout page:
 - **Status Enum (`InspectorFeedbackStatus`):** `SUBMITTED | ACKNOWLEDGED | ACTIONED | CLOSED`.
 - **Create (`POST /psc/inspector-feedback`):** `{ inspectorName?, estateId, siteId?, guardId?, visitDate, turnoutScore (1-5), alertnessScore (1-5), postComplianceScore (1-5), observations, recommendations?, evidencePhotoUrls?, requiresFollowUp? }`.
 - **Update (`PATCH /psc/inspector-feedback/:id`):** `{ status?, managementRemarks?, requiresFollowUp? }`.
+
+---
+
+## Phase 11 — Client Portal (`/client/*`), In-App Notifications, User Deactivation, Invite Token Rotation, Global Trainings & SOS RBAC
+
+### 1. Client Estate Portal (`/api/v1/client/*` — `ESTATE_ADMIN` Only)
+All `/client/*` endpoints are read-only and derive `pscId` and `estateId` strictly from the authenticated user's JWT (`user.pscId`, `user.estateId`) — never from query parameters. Returns `403 Forbidden` if `estateId` scope is missing.
+
+| Method & Path | Query Params | Description |
+| :--- | :--- | :--- |
+| `GET /api/v1/client/shifts` | `startDate?`, `endDate?`, `guardId?` | Lists roster shift assignments scoped to the client's `estateId`. |
+| `GET /api/v1/client/guards` | — | Lists guards deployed to the client's `estateId` using an **NDPA-safe projection** (`id`, `firstName`, `lastName`, `employeeReferenceNumber`, `phone`, `employmentStatus`, `isEligibleForDeployment`, `licenceNumber`, `licenceExpiryDate`, `assignedPost`, `shiftPattern`). Strips salary, allowances, bank account, guarantor, address, email, RSA PIN, and tax ID. |
+| `GET /api/v1/client/incidents` | `isSos?` (`true \| false`) | Lists incidents scoped to the client's `estateId`. |
+| `GET /api/v1/client/invoices` | — | Lists billing invoices scoped to the client's `estateId`. |
+| `GET /api/v1/client/contracts` | — | Lists security contracts scoped to the client's `estateId`. |
+
+### 2. Contract Termination & Client Termination Requests
+* **`POST /api/v1/contracts/:id/request-termination`** (`ESTATE_ADMIN` only):
+  * **Body:** `{ reason: string, preferredEndDate?: string (ISO-8601) }`
+  * Verifies the contract belongs to `user.pscId` and `user.estateId` and is not already `TERMINATED`.
+  * Creates a `PENDING` `PscContractTerminationRequest`, leaves the contract `ACTIVE`, and triggers an in-app notification for PSC administrators.
+* **`GET /api/v1/contracts/:id/termination-requests`** (`PSC_SUPER_ADMIN`, `PSC_ADMIN`, `ESTATE_ADMIN`, `D_DEGREE_INTERNAL_ADMIN`):
+  * Lists termination requests for the contract (`ESTATE_ADMIN` is restricted to contracts matching `user.estateId`).
+* **`PATCH /api/v1/contracts/:id/terminate`** (`PSC_SUPER_ADMIN`, `PSC_ADMIN`, `D_DEGREE_INTERNAL_ADMIN`):
+  * Immediate contract termination and grant revocation is now restricted strictly to PSC administrators (clients must use `POST /contracts/:id/request-termination`).
+
+### 3. Centralized In-App Notifications (`/api/v1/notifications`)
+Available to all authenticated roles, automatically scoped by `pscId`, `userId`, and (for `ESTATE_ADMIN`) `estateId`.
+
+* **`GET /api/v1/notifications`**
+  * **Query Params:** `unreadOnly?` (`boolean`), `type?` (`string`), `page?` (default `1`), `limit?` (default `25`, max `100`).
+  * **Response (`data`):** `{ items: Notification[], unreadCount: number, total: number, page: number, limit: number }` (also mirrored in `meta`).
+* **`PATCH /api/v1/notifications/:id/read`** — Marks a single visible notification as read (`isRead: true`, `readAt`).
+* **`PATCH /api/v1/notifications/read-all`** — Marks all unread visible notifications for the current user as read and returns `{ updatedCount }`.
+
+### 4. Platform User Update, Soft-Deactivation & `ESTATE_ADMIN` Welcome Email
+* **`PATCH /api/v1/auth/users/:id`** (`PSC_SUPER_ADMIN`, `PSC_ADMIN`):
+  * **Body:** `{ fullName?, phone?, jobTitle?, department?, assignedSiteIds?, estateId?, isActive? }`
+  * Blocks self-deactivation (`isActive: false` when `id === currentUser.id` returns `400 Bad Request`).
+* **`DELETE /api/v1/auth/users/:id`** (`PSC_SUPER_ADMIN`, `PSC_ADMIN`):
+  * Soft-deactivates the user (`isActive: false`), syncs member status downstream, and blocks self-deactivation.
+* **Automated `ESTATE_ADMIN` Welcome Email on `POST /api/v1/auth/users`:**
+  * When `role === "ESTATE_ADMIN"`, the backend triggers DDSafe Identity Service onboarding (which handles email verification & password setup — no plaintext passwords are ever emailed) **and** dispatches a branded welcome email via Resend containing the PSC company name, assigned `estateId` scope, and client portal `/login` URL.
+
+### 5. Guard Self-Onboarding Invite Token Management
+* **`GET /api/v1/workforce/guards/invite-token`** & **`POST /api/v1/workforce/guards/invite-token`** (`PSC_SUPER_ADMIN`, `PSC_ADMIN`, `HR_MANAGER`, `D_DEGREE_INTERNAL_ADMIN`):
+  * Fetches or generates the persisted `INV-PSC-...` company invite token (`{ pscId, inviteToken }`).
+* **`POST /api/v1/workforce/guards/invite-token/rotate`** & **`DELETE /api/v1/workforce/guards/invite-token`** (`PSC_SUPER_ADMIN`, `PSC_ADMIN`, `HR_MANAGER`, `D_DEGREE_INTERNAL_ADMIN`):
+  * Revokes the previous token and issues a new `INV-PSC-...` token (`{ pscId, inviteToken, rotatedAt }`). `POST /api/v1/workforce/guards/self-onboard` rejects revoked tokens once a company token has been issued.
+
+### 6. Global Guard Training Records
+* **`GET /api/v1/workforce/trainings`** (and alias **`GET /api/v1/workforce/guards/trainings`**) (`PSC_SUPER_ADMIN`, `PSC_ADMIN`, `HR_MANAGER`, `SUPREME_GUARD`, `D_DEGREE_INTERNAL_ADMIN`):
+  * **Query Params:** `guardId?`, `status?` (`VALID | EXPIRED`), `search?` (matches course title, institution, guard name, or employee reference).
+  * Returns flattened training & certification records across all guards in the PSC tenant, sorted by `certificationDate` descending.
+
+### 7. SOS Backup Inbox RBAC & Payroll Reopen
+* **SOS Inbox (`GET /api/v1/psc/sos/inbox`, `GET /api/v1/psc/sos/inbox/:itemId`):**
+  * Now allows **`PSC_SUPER_ADMIN`** (read-only) in addition to **`SUPREME_GUARD`**, subject to active company/grant/`SOS_LOCATION` checks.
+  * Action endpoints (`POST /api/v1/psc/sos/inbox/:itemId/acknowledge` and `POST /api/v1/psc/sos/inbox/:itemId/dispatch`) remain strictly **`SUPREME_GUARD`**-only.
+* **Payroll Run Reopen (`PATCH /api/v1/psc/payroll/runs/:id/reopen`):**
+  * Live for `PSC_SUPER_ADMIN`, `FINANCE_MANAGER`, and `D_DEGREE_INTERNAL_ADMIN` (`{ reason }` audit payload).
 
 ---
 
