@@ -621,6 +621,50 @@ const STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS "PscEmailLog_pscId_status_idx" ON "PscEmailLog"("pscId", "status");`,
   `CREATE INDEX IF NOT EXISTS "PscEmailLog_recipientEmail_idx" ON "PscEmailLog"("recipientEmail");`,
   `CREATE INDEX IF NOT EXISTS "PscEmailLog_templateKey_idx" ON "PscEmailLog"("templateKey");`,
+
+  // 7. Guard self-onboarding invite token on PscCompany
+  `ALTER TABLE "PscCompany" ADD COLUMN IF NOT EXISTS "guardInviteToken" TEXT;`,
+
+  // 8. Client contract termination requests
+  `CREATE TABLE IF NOT EXISTS "PscContractTerminationRequest" (
+    "id" TEXT NOT NULL,
+    "pscId" TEXT NOT NULL,
+    "contractId" TEXT NOT NULL,
+    "estateId" TEXT NOT NULL,
+    "requestedByUserId" TEXT NOT NULL,
+    "requestedByEmail" TEXT NOT NULL,
+    "reason" TEXT NOT NULL,
+    "preferredEndDate" TIMESTAMP(3),
+    "status" TEXT NOT NULL DEFAULT 'PENDING',
+    "reviewedByUserId" TEXT,
+    "reviewedAt" TIMESTAMP(3),
+    "reviewNotes" TEXT,
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "PscContractTerminationRequest_pkey" PRIMARY KEY ("id")
+  );`,
+  `CREATE INDEX IF NOT EXISTS "PscContractTerminationRequest_pscId_contractId_idx" ON "PscContractTerminationRequest"("pscId", "contractId");`,
+  `CREATE INDEX IF NOT EXISTS "PscContractTerminationRequest_pscId_estateId_idx" ON "PscContractTerminationRequest"("pscId", "estateId");`,
+
+  // 9. Centralized in-app notifications
+  `CREATE TABLE IF NOT EXISTS "PscNotification" (
+    "id" TEXT NOT NULL,
+    "pscId" TEXT NOT NULL,
+    "userId" TEXT,
+    "estateId" TEXT,
+    "type" TEXT NOT NULL,
+    "severity" TEXT NOT NULL DEFAULT 'INFO',
+    "title" TEXT NOT NULL,
+    "message" TEXT NOT NULL,
+    "metadata" JSONB,
+    "isRead" BOOLEAN NOT NULL DEFAULT false,
+    "readAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT "PscNotification_pkey" PRIMARY KEY ("id")
+  );`,
+  `CREATE INDEX IF NOT EXISTS "PscNotification_pscId_userId_isRead_idx" ON "PscNotification"("pscId", "userId", "isRead");`,
+  `CREATE INDEX IF NOT EXISTS "PscNotification_pscId_estateId_idx" ON "PscNotification"("pscId", "estateId");`,
+  `CREATE INDEX IF NOT EXISTS "PscNotification_createdAt_idx" ON "PscNotification"("createdAt");`,
 ];
 
 async function main() {
