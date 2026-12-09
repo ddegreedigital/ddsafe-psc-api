@@ -4,7 +4,8 @@ export type EmailTemplateKey =
   | 'PSC_PRODUCT_ACTIVATED'
   | 'INVOICE_ISSUED'
   | 'INVOICE_PAYMENT_RECEIPT'
-  | 'SUBSCRIPTION_PAYMENT_RECEIPT';
+  | 'SUBSCRIPTION_PAYMENT_RECEIPT'
+  | 'ESTATE_ADMIN_WELCOME';
 
 export interface RenderedEmailTemplate {
   subject: string;
@@ -198,5 +199,30 @@ export function renderSubscriptionPaymentReceiptEmail(params: {
     params.frontendUrl,
   );
   const text = `Subscription payment confirmed for ${params.companyName} (${params.billingFrequency}): ${amountText} on ${paidText}. Ref: ${params.paymentReference}.`;
+  return { subject, html, text };
+}
+
+export function renderEstateAdminWelcomeEmail(params: {
+  fullName: string;
+  pscCompanyName: string;
+  estateId: string;
+  frontendUrl: string;
+}): RenderedEmailTemplate {
+  const loginUrl = `${params.frontendUrl.replace(/\/+$/, '')}/login`;
+  const subject = `Client Portal Access Granted — ${params.pscCompanyName}`;
+  const html = wrapLayout(
+    subject,
+    `<h2 style="margin-top:0;">Welcome to the DDSafe Client Portal</h2>
+     <p>Hello <strong>${escapeHtml(params.fullName)}</strong>,</p>
+     <p><strong>${escapeHtml(params.pscCompanyName)}</strong> has granted you Estate Client Admin access for estate/site <strong>${escapeHtml(params.estateId)}</strong>.</p>
+     <table style="width:100%;border-collapse:collapse;margin:16px 0;">
+       <tr><td style="padding:6px 0;color:#6b7280;">Security Provider</td><td style="padding:6px 0;font-weight:700;">${escapeHtml(params.pscCompanyName)}</td></tr>
+       <tr><td style="padding:6px 0;color:#6b7280;">Estate / Site Scope</td><td style="padding:6px 0;font-weight:700;">${escapeHtml(params.estateId)}</td></tr>
+       <tr><td style="padding:6px 0;color:#6b7280;">Portal Login URL</td><td style="padding:6px 0;"><a href="${escapeHtml(loginUrl)}">${escapeHtml(loginUrl)}</a></td></tr>
+     </table>
+     <p><strong>Next step:</strong> Please check your inbox for a separate verification email from the <strong>DDSafe Identity Service</strong> to verify your email address and set your password before signing in.</p>`,
+    loginUrl,
+  );
+  const text = `Hello ${params.fullName}, ${params.pscCompanyName} has granted you Estate Client Admin access for ${params.estateId}. Login URL: ${loginUrl}. Please check your inbox for a separate verification email from DDSafe Identity Service to set your password.`;
   return { subject, html, text };
 }

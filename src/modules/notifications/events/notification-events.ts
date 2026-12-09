@@ -5,6 +5,8 @@ export const NotificationEvents = {
   INVOICE_ISSUED: 'billing.invoice.issued',
   INVOICE_PAID: 'billing.invoice.paid',
   SUBSCRIPTION_PAID: 'billing.subscription.paid',
+  ESTATE_ADMIN_INVITED: 'auth.estate_admin.invited',
+  CONTRACT_TERMINATION_REQUESTED: 'contracts.termination.requested',
 } as const;
 
 export interface PscRegisteredEvent {
@@ -63,4 +65,26 @@ export interface SubscriptionPaidEvent {
   currency: string;
   paymentReference: string;
   paidAt: Date | string;
+}
+
+export interface EstateAdminInvitedEvent {
+  pscId: string;
+  userId: string;
+  fullName: string;
+  email: string;
+  estateId: string;
+  pscCompanyName?: string;
+  onboardingState?: string;
+}
+
+export interface ContractTerminationRequestedEvent {
+  pscId: string;
+  requestId: string;
+  contractId: string;
+  contractReference: string;
+  estateId: string;
+  requestedByUserId: string;
+  requestedByEmail: string;
+  reason: string;
+  preferredEndDate?: Date | string;
 }
