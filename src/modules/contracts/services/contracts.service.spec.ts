@@ -270,6 +270,89 @@ describe('ContractsService - PostgreSQL Persistence & Non-Hub Client Support', (
       ),
     ).rejects.toThrow(ForbiddenException);
   });
+
+  it('approves or rejects a client termination request and terminates contract on approval', async () => {
+    const grantsPort = createMockGrantsPort();
+    const service = new ContractsService(grantsPort);
+
+    const request1 = await service.requestTermination(
+      'psc-secureforce-001',
+      'estate-oderasafe',
+      'contract-oderasafe-001',
+      {
+        id: 'user-estate-001',
+        email: 'client@oderasafe.ng',
+        principalType: 'ESTATE_ADMIN',
+        pscId: 'psc-secureforce-001',
+        estateId: 'estate-oderasafe',
+        roles: [],
+      },
+      { reason: 'Need to revise terms' },
+    );
+
+    const rejected = await service.reviewTerminationRequest(
+      'psc-secureforce-001',
+      'contract-oderasafe-001',
+      request1.id,
+      {
+        id: 'admin-001',
+        email: 'admin@secureforce.ng',
+        principalType: 'PSC_USER',
+        pscId: 'psc-secureforce-001',
+        roles: [],
+      },
+      { status: 'REJECTED', reviewNotes: 'Discussed renewal discount instead' },
+    );
+
+    expect(rejected.request.status).toBe('REJECTED');
+    expect(rejected.request.reviewedByUserId).toBe('admin-001');
+    expect(rejected.contract.contractStatus).toBe(ContractStatus.ACTIVE);
+
+    await expect(
+      service.reviewTerminationRequest(
+        'psc-secureforce-001',
+        'contract-oderasafe-001',
+        request1.id,
+        undefined,
+        { status: 'APPROVED' },
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    const request2 = await service.requestTermination(
+      'psc-secureforce-001',
+      'estate-oderasafe',
+      'contract-oderasafe-001',
+      {
+        id: 'user-estate-001',
+        email: 'client@oderasafe.ng',
+        principalType: 'ESTATE_ADMIN',
+        pscId: 'psc-secureforce-001',
+        estateId: 'estate-oderasafe',
+        roles: [],
+      },
+      {
+        reason: 'Final exit at quarter end',
+        preferredEndDate: '2026-12-31T23:59:59.000Z',
+      },
+    );
+
+    const approved = await service.reviewTerminationRequest(
+      'psc-secureforce-001',
+      'contract-oderasafe-001',
+      request2.id,
+      {
+        id: 'admin-001',
+        email: 'admin@secureforce.ng',
+        principalType: 'PSC_USER',
+        pscId: 'psc-secureforce-001',
+        roles: [],
+      },
+      { status: 'APPROVED', reviewNotes: 'Approved as requested' },
+    );
+
+    expect(approved.request.status).toBe('APPROVED');
+    expect(approved.contract.contractStatus).toBe(ContractStatus.TERMINATED);
+  });
 });
 
 function anyString(): string {

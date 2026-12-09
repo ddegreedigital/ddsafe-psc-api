@@ -20,6 +20,7 @@ import {
   CreateContractDto,
   RenewContractDto,
   RequestContractTerminationDto,
+  ReviewTerminationRequestDto,
   TerminateContractDto,
 } from '../dto/create-contract.dto';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
@@ -235,6 +236,40 @@ export class ContractsController {
     return new ApiResponseDto(
       requests,
       'Contract termination requests fetched successfully',
+    );
+  }
+
+  @Patch(':id/termination-requests/:requestId')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'Review Contract Termination Request (Approve or Reject)',
+    description:
+      'Allows PSC administrators to approve or reject a client termination request. Approving automatically terminates the contract and revokes estate access grants.',
+  })
+  async reviewTerminationRequest(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') contractId: string,
+    @Param('requestId') requestId: string,
+    @Body() dto: ReviewTerminationRequestDto,
+  ) {
+    const resolvedPscId = user?.pscId || pscId;
+    const result = await this.contractsService.reviewTerminationRequest(
+      resolvedPscId,
+      contractId,
+      requestId,
+      user,
+      dto,
+    );
+    return new ApiResponseDto(
+      result,
+      dto.status === 'APPROVED'
+        ? 'Contract termination request approved and contract terminated.'
+        : 'Contract termination request rejected.',
     );
   }
 }

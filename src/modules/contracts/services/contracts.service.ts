@@ -17,6 +17,7 @@ import {
   CreateContractDto,
   RenewContractDto,
   RequestContractTerminationDto,
+  ReviewTerminationRequestDto,
   TerminateContractDto,
 } from '../dto/create-contract.dto';
 import { BillingUnit, ContractStatus, GrantStatus, IncidentStatus } from '../../../common/enums/status.enum';
@@ -661,6 +662,93 @@ export class ContractsService {
         (a, b) =>
           new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
       );
+  }
+
+  async reviewTerminationRequest(
+    pscId: string,
+    contractId: string,
+    requestId: string,
+    actor: CurrentUserPayload | undefined,
+    dto: ReviewTerminationRequestDto,
+  ) {
+    const contract = await this.findById(pscId, contractId);
+    const dbReady = await this.isDbReady();
+
+    let existing: any;
+    if (dbReady) {
+      existing = await this.prisma!.pscContractTerminationRequest.findFirst({
+        where: { id: requestId, pscId, contractId },
+      });
+    } else {
+      const candidate = this.terminationRequests.get(requestId);
+      if (
+        candidate &&
+        candidate.pscId === pscId &&
+        candidate.contractId === contractId
+      ) {
+        existing = candidate;
+      }
+    }
+
+    if (!existing) {
+      throw new NotFoundException(
+        `Termination request ${requestId} not found for contract ${contractId}`,
+      );
+    }
+
+    if (existing.status !== 'PENDING') {
+      throw new BadRequestException(
+        `Termination request ${requestId} has already been reviewed (${existing.status})`,
+      );
+    }
+
+    const reviewedAt = new Date();
+    const reviewedByUserId = actor?.id || 'system-psc-admin';
+    const reviewNotes = dto.reviewNotes ?? null;
+
+    let updatedRequest: any;
+    if (dbReady) {
+      updatedRequest = await this.prisma!.pscContractTerminationRequest.update({
+        where: { id: requestId },
+        data: {
+          status: dto.status,
+          reviewedByUserId,
+          reviewedAt,
+          reviewNotes,
+        },
+      });
+    } else {
+      updatedRequest = {
+        ...existing,
+        status: dto.status,
+        reviewedByUserId,
+        reviewedAt,
+        reviewNotes,
+        updatedAt: reviewedAt,
+      };
+      this.terminationRequests.set(requestId, updatedRequest);
+    }
+
+    let updatedContract = contract;
+    if (
+      dto.status === 'APPROVED' &&
+      contract.contractStatus !== ContractStatus.TERMINATED
+    ) {
+      const effectiveDate =
+        dto.effectiveDate ||
+        (existing.preferredEndDate
+          ? new Date(existing.preferredEndDate).toISOString()
+          : undefined);
+      updatedContract = await this.terminateContract(pscId, contractId, {
+        terminationReason: dto.reviewNotes || existing.reason,
+        effectiveDate,
+      });
+    }
+
+    return {
+      request: updatedRequest,
+      contract: updatedContract,
+    };
   }
 }
 
