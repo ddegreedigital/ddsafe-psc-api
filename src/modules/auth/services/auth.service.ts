@@ -12,6 +12,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import * as crypto from 'crypto';
 import { CurrentUserPayload } from '../../../common/decorators/current-user.decorator';
@@ -27,8 +28,10 @@ import {
   RefreshTokenDto,
   ResetPasswordDto,
   SetupPasswordDto,
+  UpdatePscUserDto,
   VerifyEmailDto,
 } from '../dto/auth.dto';
+import { NotificationEvents } from '../../notifications/events/notification-events';
 import {
   ESTATE_ADMIN_RESOLVER,
   IEstateAdminResolver,
@@ -107,6 +110,8 @@ export class AuthService {
     private readonly estateAdminResolver?: IEstateAdminResolver,
     @Optional()
     private readonly estateSyncService?: EstateSyncService,
+    @Optional()
+    private readonly eventEmitter?: EventEmitter2,
   ) {
     this.isTestEnv =
       this.configService.get<string>('NODE_ENV', 'development') === 'test';
@@ -1131,7 +1136,35 @@ export class AuthService {
       this.testMemoryUsers.set(id, record);
     }
 
-    return this.triggerOnboardingAfterCommit(id, email);
+    const result = await this.triggerOnboardingAfterCommit(id, email);
+
+    if (dto.role === UserRole.ESTATE_ADMIN) {
+      let pscCompanyName = pscId;
+      if (this.prisma.isDbConnected) {
+        try {
+          const company = await this.prisma.pscCompany.findUnique({
+            where: { id: pscId },
+            select: { legalCompanyName: true },
+          });
+          if (company?.legalCompanyName) {
+            pscCompanyName = company.legalCompanyName;
+          }
+        } catch {
+          // Best-effort company name lookup
+        }
+      }
+      this.eventEmitter?.emit(NotificationEvents.ESTATE_ADMIN_INVITED, {
+        pscId,
+        userId: id,
+        fullName: dto.fullName,
+        email,
+        estateId: dto.estateId!.trim(),
+        pscCompanyName,
+        onboardingState: result.onboarding.state,
+      });
+    }
+
+    return result;
   }
 
   async listUsers(pscId: string): Promise<PublicPscUser[]> {
@@ -1227,7 +1260,76 @@ export class AuthService {
       updatedAt: new Date(),
     };
     this.testMemoryUsers.set(userId, updatedRecord);
+    return updatedRecord ? this.sanitizeUser(updatedRecord) : this.sanitizeUser(existing);
+  }
+
+  async updateUser(
+    pscId: string,
+    actorUserId: string,
+    targetUserId: string,
+    dto: UpdatePscUserDto,
+  ): Promise<PublicPscUser> {
+    const existing = await this.findById(targetUserId);
+    if (!existing || existing.pscId !== pscId) {
+      throw new NotFoundException(
+        `PSC user ${targetUserId} not found in this PSC tenant`,
+      );
+    }
+
+    if (dto.isActive === false && actorUserId === targetUserId) {
+      throw new BadRequestException('You cannot deactivate your own account');
+    }
+
+    if (this.prisma.isDbConnected) {
+      const updated = await this.prisma.pscUser.update({
+        where: { id: targetUserId },
+        data: {
+          ...(dto.fullName !== undefined ? { fullName: dto.fullName } : {}),
+          ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
+          ...(dto.jobTitle !== undefined ? { jobTitle: dto.jobTitle } : {}),
+          ...(dto.department !== undefined ? { department: dto.department } : {}),
+          ...(dto.assignedSiteIds !== undefined
+            ? { assignedSiteIds: dto.assignedSiteIds as any }
+            : {}),
+          ...(dto.estateId !== undefined ? { estateId: dto.estateId } : {}),
+          ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+        },
+      });
+      const mapped = this.mapFromDb(updated);
+      if (dto.isActive === false) {
+        await this.estateSyncService?.enqueueMemberSync(mapped);
+      }
+      return this.sanitizeUser(mapped);
+    }
+
+    const updatedRecord: PscUserRecord = {
+      ...existing,
+      ...(dto.fullName !== undefined ? { fullName: dto.fullName } : {}),
+      ...(dto.phone !== undefined ? { phone: dto.phone } : {}),
+      ...(dto.jobTitle !== undefined ? { jobTitle: dto.jobTitle } : {}),
+      ...(dto.department !== undefined ? { department: dto.department } : {}),
+      ...(dto.assignedSiteIds !== undefined
+        ? { assignedSiteIds: dto.assignedSiteIds }
+        : {}),
+      ...(dto.estateId !== undefined ? { estateId: dto.estateId } : {}),
+      ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
+      updatedAt: new Date(),
+    };
+    this.testMemoryUsers.set(targetUserId, updatedRecord);
+    if (dto.isActive === false) {
+      await this.estateSyncService?.enqueueMemberSync(updatedRecord);
+    }
     return this.sanitizeUser(updatedRecord);
+  }
+
+  async deactivateUser(
+    pscId: string,
+    actorUserId: string,
+    targetUserId: string,
+  ): Promise<PublicPscUser> {
+    return this.updateUser(pscId, actorUserId, targetUserId, {
+      isActive: false,
+    });
   }
 
   /**

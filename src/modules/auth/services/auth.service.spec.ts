@@ -1,6 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import {
   BadGatewayException,
+  BadRequestException,
   ExecutionContext,
   HttpException,
   HttpStatus,
@@ -446,5 +447,59 @@ describe('AuthService & IdentityClientService (Checkpoint 1: T1-T4)', () => {
     expect(
       guard.canActivate(makeContext('203.0.113.100', 'other@ddsafe.ng')),
     ).toBe(true);
+  });
+
+  it('supports updateUser, soft-deactivation (blocking self-deactivation), and emits ESTATE_ADMIN welcome event on inviteUser', async () => {
+    const mockEventEmitter = { emit: jest.fn() } as any;
+    const svc = new AuthService(
+      mockPrisma as PrismaService,
+      identityClient,
+      configService,
+      mockEstateResolver,
+      undefined,
+      mockEventEmitter,
+    );
+
+    await expect(
+      svc.deactivateUser(
+        'psc-secureforce-001',
+        'user-psc-admin-001',
+        'user-psc-admin-001',
+      ),
+    ).rejects.toThrow(BadRequestException);
+
+    const invited = await svc.inviteUser('psc-secureforce-001', {
+      fullName: 'Odera Estate Admin',
+      email: 'new.client@oderasafe.ng',
+      phone: '+2348099990000',
+      jobTitle: 'Estate Manager',
+      role: UserRole.ESTATE_ADMIN,
+      estateId: 'estate-oderasafe',
+    });
+
+    expect(mockEventEmitter.emit).toHaveBeenCalledWith(
+      'auth.estate_admin.invited',
+      expect.objectContaining({
+        pscId: 'psc-secureforce-001',
+        userId: invited.user.id,
+        email: 'new.client@oderasafe.ng',
+        estateId: 'estate-oderasafe',
+      }),
+    );
+
+    const updated = await svc.updateUser(
+      'psc-secureforce-001',
+      'user-psc-admin-001',
+      invited.user.id,
+      { jobTitle: 'Chief Estate Officer' },
+    );
+    expect(updated.jobTitle).toBe('Chief Estate Officer');
+
+    const deactivated = await svc.deactivateUser(
+      'psc-secureforce-001',
+      'user-psc-admin-001',
+      invited.user.id,
+    );
+    expect(deactivated.isActive).toBe(false);
   });
 });

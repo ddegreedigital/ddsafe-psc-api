@@ -2,11 +2,13 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Headers,
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   UseGuards,
 } from '@nestjs/common';
@@ -39,6 +41,7 @@ import {
   RefreshTokenDto,
   ResetPasswordDto,
   SetupPasswordDto,
+  UpdatePscUserDto,
   VerifyEmailDto,
 } from '../dto/auth.dto';
 import { AuthService } from '../services/auth.service';
@@ -258,5 +261,59 @@ export class AuthController {
     }
     const result = await this.authService.listUsers(user.pscId);
     return new ApiResponseDto(result, 'PSC users fetched');
+  }
+
+  @RequireAuth()
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.PSC_SUPER_ADMIN, UserRole.PSC_ADMIN)
+  @ApiBearerAuth()
+  @Patch('users/:id')
+  @ApiParam({ name: 'id', description: 'PSC User ID to update' })
+  @ApiOperation({
+    summary: 'Update or activate/deactivate a PSC platform user',
+  })
+  async updateUser(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') targetUserId: string,
+    @Body() dto: UpdatePscUserDto,
+  ) {
+    if (!user?.pscId) {
+      throw new BadRequestException(
+        'Authenticated user does not belong to a PSC tenant',
+      );
+    }
+    const result = await this.authService.updateUser(
+      user.pscId,
+      user.id,
+      targetUserId,
+      dto,
+    );
+    return new ApiResponseDto(result, 'PSC user updated successfully');
+  }
+
+  @RequireAuth()
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.PSC_SUPER_ADMIN, UserRole.PSC_ADMIN)
+  @ApiBearerAuth()
+  @Delete('users/:id')
+  @ApiParam({ name: 'id', description: 'PSC User ID to deactivate' })
+  @ApiOperation({
+    summary: 'Deactivate (soft-delete) a PSC platform user',
+  })
+  async deactivateUser(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') targetUserId: string,
+  ) {
+    if (!user?.pscId) {
+      throw new BadRequestException(
+        'Authenticated user does not belong to a PSC tenant',
+      );
+    }
+    const result = await this.authService.deactivateUser(
+      user.pscId,
+      user.id,
+      targetUserId,
+    );
+    return new ApiResponseDto(result, 'PSC user deactivated successfully');
   }
 }
