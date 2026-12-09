@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException } from '@nestjs/common';
 import { ContractsService } from './contracts.service';
 import { ContractStatus } from '../../../common/enums/status.enum';
 import { IGrantsPort } from '../../grants/interfaces/grants-port.interface';
@@ -208,6 +208,67 @@ describe('ContractsService - PostgreSQL Persistence & Non-Hub Client Support', (
     expect(listedAfterRestart).toHaveLength(1);
     expect(listedAfterRestart[0].id).toBe(created.id);
     expect(listedAfterRestart[0].contractReference).toBe('CNT-GTB-2026-001');
+  });
+
+  it('records client termination request without terminating contract and emits notification event', async () => {
+    const mockEventEmitter = { emit: jest.fn() } as any;
+    const service = new ContractsService(
+      createMockGrantsPort(),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      mockEventEmitter,
+    );
+
+    const request = await service.requestTermination(
+      'psc-secureforce-001',
+      'estate-oderasafe',
+      'contract-oderasafe-001',
+      {
+        id: 'user-estate-001',
+        email: 'client@oderasafe.ng',
+        principalType: 'ESTATE_ADMIN',
+        pscId: 'psc-secureforce-001',
+        estateId: 'estate-oderasafe',
+        roles: [],
+      },
+      {
+        reason: 'End of annual security review cycle',
+        preferredEndDate: '2026-12-31T23:59:59.000Z',
+      },
+    );
+
+    expect(request.status).toBe('PENDING');
+    const contract = await service.findById(
+      'psc-secureforce-001',
+      'contract-oderasafe-001',
+    );
+    expect(contract.contractStatus).toBe(ContractStatus.ACTIVE);
+    expect(mockEventEmitter.emit).toHaveBeenCalledWith(
+      'contracts.termination.requested',
+      expect.objectContaining({
+        contractId: 'contract-oderasafe-001',
+        estateId: 'estate-oderasafe',
+      }),
+    );
+
+    await expect(
+      service.requestTermination(
+        'psc-secureforce-001',
+        'estate-wrong',
+        'contract-oderasafe-001',
+        {
+          id: 'user-estate-999',
+          email: 'other@estate.ng',
+          principalType: 'ESTATE_ADMIN',
+          pscId: 'psc-secureforce-001',
+          estateId: 'estate-wrong',
+          roles: [],
+        },
+        { reason: 'Unauthorized cross-estate termination' },
+      ),
+    ).rejects.toThrow(ForbiddenException);
   });
 });
 

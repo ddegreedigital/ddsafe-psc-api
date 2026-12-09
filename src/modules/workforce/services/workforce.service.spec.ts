@@ -93,4 +93,80 @@ describe('WorkforceService - Deployment Eligibility Engine', () => {
     expect(rejected.rejectionReason).toBe('Expired licence and failed check');
     expect(rejected.isEligibleForDeployment).toBe(false);
   });
+
+  it('lists global trainings across guards with filters and supports invite token rotation', async () => {
+    const pscId = 'psc-secureforce-001';
+
+    await service.addTraining(pscId, 'guard-001', {
+      courseTitle: 'VIP Close Protection',
+      institution: 'NSCDC Academy',
+      certificationDate: '2026-06-01',
+      expiryDate: '2099-06-01',
+    });
+
+    const allTrainings = await service.listAllTrainings(pscId);
+    expect(
+      allTrainings.some(
+        (t) =>
+          t.guardId === 'guard-001' && t.courseTitle === 'VIP Close Protection',
+      ),
+    ).toBe(true);
+
+    const filtered = await service.listAllTrainings(pscId, {
+      guardId: 'guard-001',
+      status: 'VALID',
+      search: 'Close Protection',
+    });
+    expect(filtered.length).toBeGreaterThanOrEqual(1);
+    expect(filtered.every((t) => t.guardId === 'guard-001')).toBe(true);
+
+    const first = await service.getOrGenerateInviteToken(pscId);
+    expect(first.inviteToken.startsWith('INV-PSC-')).toBe(true);
+
+    const rotated = await service.rotateInviteToken(pscId);
+    expect(rotated.inviteToken).not.toBe(first.inviteToken);
+
+    await expect(
+      service.selfOnboard(pscId, {
+        inviteToken: first.inviteToken,
+        firstName: 'Old',
+        lastName: 'Token',
+        phone: '+2348011112222',
+        address: 'Lagos',
+        guarantor: {
+          fullName: 'G',
+          phone: '+2348011112223',
+          address: 'Lagos',
+          relationship: 'Sibling',
+        },
+        licence: {
+          licenceNumber: 'LIC-001',
+          issuingAuthority: 'NSCDC',
+          issueDate: '2026-01-01',
+          expiryDate: '2028-01-01',
+        },
+      }),
+    ).rejects.toThrow('Invalid or revoked guard onboarding invite token');
+
+    const accepted = await service.selfOnboard(pscId, {
+      inviteToken: rotated.inviteToken,
+      firstName: 'Valid',
+      lastName: 'Guard',
+      phone: '+2348011112224',
+      address: 'Lagos',
+      guarantor: {
+        fullName: 'G',
+        phone: '+2348011112225',
+        address: 'Lagos',
+        relationship: 'Sibling',
+      },
+      licence: {
+        licenceNumber: 'LIC-002',
+        issuingAuthority: 'NSCDC',
+        issueDate: '2026-01-01',
+        expiryDate: '2028-01-01',
+      },
+    });
+    expect(accepted.firstName).toBe('Valid');
+  });
 });

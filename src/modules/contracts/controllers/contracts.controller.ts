@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -8,12 +9,17 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
+import {
+  CurrentUser,
+  CurrentUserPayload,
+} from '../../../common/decorators/current-user.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import { UserRole } from '../../../common/enums/role.enum';
 import { ContractsService } from '../services/contracts.service';
 import {
   CreateContractDto,
   RenewContractDto,
+  RequestContractTerminationDto,
   TerminateContractDto,
 } from '../dto/create-contract.dto';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
@@ -29,7 +35,6 @@ export class ContractsController {
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
-    UserRole.FINANCE_MANAGER,
     UserRole.FINANCE_MANAGER,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
@@ -56,7 +61,8 @@ export class ContractsController {
     UserRole.PSC_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
     UserRole.FINANCE_MANAGER,
-    UserRole.FINANCE_MANAGER,
+    UserRole.HR_MANAGER,
+    UserRole.INSPECTOR,
     UserRole.SUPREME_GUARD,
     UserRole.ESTATE_ADMIN,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
@@ -80,7 +86,8 @@ export class ContractsController {
     UserRole.PSC_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
     UserRole.FINANCE_MANAGER,
-    UserRole.FINANCE_MANAGER,
+    UserRole.HR_MANAGER,
+    UserRole.INSPECTOR,
     UserRole.SUPREME_GUARD,
     UserRole.ESTATE_ADMIN,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
@@ -107,7 +114,8 @@ export class ContractsController {
     UserRole.PSC_ADMIN,
     UserRole.PSC_BILLING_ADMIN,
     UserRole.FINANCE_MANAGER,
-    UserRole.FINANCE_MANAGER,
+    UserRole.HR_MANAGER,
+    UserRole.INSPECTOR,
     UserRole.SUPREME_GUARD,
     UserRole.ESTATE_ADMIN,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
@@ -145,23 +153,88 @@ export class ContractsController {
   @Roles(
     UserRole.PSC_SUPER_ADMIN,
     UserRole.PSC_ADMIN,
-    UserRole.ESTATE_ADMIN,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
     summary: 'Terminate Contract (Step 17)',
     description:
-      'Terminates contract and immediately revokes the estate access grant, blocking PSC operational data access while preserving historical logs.',
+      'Terminates contract and immediately revokes the estate access grant, blocking PSC operational data access while preserving historical logs. Restricted to PSC admins.',
   })
   async terminateContract(
+    @CurrentUser() user: CurrentUserPayload,
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Param('id') contractId: string,
     @Body() dto: TerminateContractDto,
   ) {
-    const contract = await this.contractsService.terminateContract(pscId, contractId, dto);
+    const resolvedPscId = user?.pscId || pscId;
+    const contract = await this.contractsService.terminateContract(
+      resolvedPscId,
+      contractId,
+      dto,
+    );
     return new ApiResponseDto(
       contract,
       'Contract terminated. Operational access grant revoked immediately.',
+    );
+  }
+
+  @Post(':id/request-termination')
+  @Roles(UserRole.ESTATE_ADMIN)
+  @ApiOperation({
+    summary: 'Request Contract Termination (Client Estate Admin)',
+    description:
+      'Submits a client termination request for the estate contract and notifies PSC administrators without immediately terminating the contract.',
+  })
+  async requestTermination(
+    @CurrentUser() user: CurrentUserPayload,
+    @Param('id') contractId: string,
+    @Body() dto: RequestContractTerminationDto,
+  ) {
+    if (!user?.pscId || !user?.estateId) {
+      throw new ForbiddenException(
+        'Access denied: Estate Admin scope (pscId and estateId) is required',
+      );
+    }
+    const request = await this.contractsService.requestTermination(
+      user.pscId,
+      user.estateId,
+      contractId,
+      user,
+      dto,
+    );
+    return new ApiResponseDto(
+      request,
+      'Contract termination request submitted to PSC administrators.',
+    );
+  }
+
+  @Get(':id/termination-requests')
+  @Roles(
+    UserRole.PSC_SUPER_ADMIN,
+    UserRole.PSC_ADMIN,
+    UserRole.ESTATE_ADMIN,
+    UserRole.D_DEGREE_INTERNAL_ADMIN,
+  )
+  @ApiOperation({
+    summary: 'List Contract Termination Requests',
+  })
+  async listTerminationRequests(
+    @CurrentUser() user: CurrentUserPayload,
+    @Query('pscId') pscId: string = 'psc-secureforce-001',
+    @Param('id') contractId: string,
+  ) {
+    const resolvedPscId = user?.pscId || pscId;
+    const isEstateAdmin =
+      user?.principalType === 'ESTATE_ADMIN' ||
+      user?.roles?.includes(UserRole.ESTATE_ADMIN);
+    const requests = await this.contractsService.listTerminationRequests(
+      resolvedPscId,
+      contractId,
+      isEstateAdmin ? user?.estateId : undefined,
+    );
+    return new ApiResponseDto(
+      requests,
+      'Contract termination requests fetched successfully',
     );
   }
 }

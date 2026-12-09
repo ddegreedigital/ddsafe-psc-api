@@ -1,6 +1,114 @@
 {
   "openapi": "3.0.0",
   "paths": {
+    "/notifications": {
+      "get": {
+        "description": "Returns tenant- and role-scoped in-app notifications with unread count and pagination.",
+        "operationId": "NotificationsController_listNotifications",
+        "parameters": [
+          {
+            "name": "unreadOnly",
+            "required": false,
+            "in": "query",
+            "description": "Filter to unread notifications only",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "type",
+            "required": false,
+            "in": "query",
+            "description": "Filter by notification type",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 1,
+              "type": "number"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "default": 25,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List In-App Notifications",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/notifications/read-all": {
+      "patch": {
+        "operationId": "NotificationsController_markAllAsRead",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Mark All In-App Notifications as Read",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/notifications/{id}/read": {
+      "patch": {
+        "operationId": "NotificationsController_markAsRead",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "Notification ID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Mark Notification as Read",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
     "/auth/login": {
       "post": {
         "description": "Proxies login to `POST /v1/auth/login` on DDSafe Identity Service with `product: \"psc\"`, verifies the RS256 token via JWKS (including `aud`, `exp`, `nbf`), links the identity to the local user record, and returns tokens + user profile.",
@@ -317,6 +425,74 @@
           }
         ],
         "summary": "Retry or resend DDSafe Identity Service onboarding for a PSC user using deterministic Idempotency-Key",
+        "tags": [
+          "0. Authentication & Identity (DDSafe Identity Service Proxy)"
+        ]
+      }
+    },
+    "/auth/users/{id}": {
+      "patch": {
+        "operationId": "AuthController_updateUser",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "PSC User ID to update",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePscUserDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Update or activate/deactivate a PSC platform user",
+        "tags": [
+          "0. Authentication & Identity (DDSafe Identity Service Proxy)"
+        ]
+      },
+      "delete": {
+        "operationId": "AuthController_deactivateUser",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "PSC User ID to deactivate",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Deactivate (soft-delete) a PSC platform user",
         "tags": [
           "0. Authentication & Identity (DDSafe Identity Service Proxy)"
         ]
@@ -1834,6 +2010,173 @@
         ]
       }
     },
+    "/workforce/guards/invite-token": {
+      "post": {
+        "description": "Generates or fetches the company INV-... invitation token used by guards for self-onboarding.",
+        "operationId": "WorkforceController_getOrGenerateInviteToken",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Invite token generated/fetched successfully"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Generate or Fetch Guard Onboarding Invite Token",
+        "tags": [
+          "Guard Workforce"
+        ]
+      },
+      "get": {
+        "operationId": "WorkforceController_getInviteToken",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Fetch Guard Onboarding Invite Token",
+        "tags": [
+          "Guard Workforce"
+        ]
+      },
+      "delete": {
+        "operationId": "WorkforceController_revokeAndRotateInviteToken",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Revoke & Rotate Guard Onboarding Invite Token",
+        "tags": [
+          "Guard Workforce"
+        ]
+      }
+    },
+    "/workforce/guards/invite-token/rotate": {
+      "post": {
+        "description": "Invalidates the previous guard invite token and issues a new INV-... token.",
+        "operationId": "WorkforceController_rotateInviteToken",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Rotate Guard Onboarding Invite Token",
+        "tags": [
+          "Guard Workforce"
+        ]
+      }
+    },
+    "/workforce/guards/trainings": {
+      "get": {
+        "operationId": "WorkforceController_listAllGuardTrainings",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "guardId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List All Guard Training & Certification Records",
+        "tags": [
+          "Guard Workforce"
+        ]
+      }
+    },
     "/workforce/guards/self-onboard": {
       "post": {
         "description": "Allows a guard to submit onboarding details using an invitation code issued by the PSC Super-Admin.",
@@ -2306,6 +2649,63 @@
             "bearer": []
           }
         ],
+        "tags": [
+          "Guard Workforce"
+        ]
+      }
+    },
+    "/workforce/trainings": {
+      "get": {
+        "operationId": "WorkforceTrainingsController_listTrainings",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "guardId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "VALID",
+                "EXPIRED"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "search",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List All Guard Training & Certification Records Across Company",
         "tags": [
           "Guard Workforce"
         ]
@@ -3838,7 +4238,7 @@
     },
     "/contracts/{id}/terminate": {
       "patch": {
-        "description": "Terminates contract and immediately revokes the estate access grant, blocking PSC operational data access while preserving historical logs.",
+        "description": "Terminates contract and immediately revokes the estate access grant, blocking PSC operational data access while preserving historical logs. Restricted to PSC admins.",
         "operationId": "ContractsController_terminateContract",
         "parameters": [
           {
@@ -3879,6 +4279,83 @@
           }
         ],
         "summary": "Terminate Contract (Step 17)",
+        "tags": [
+          "Contracts & Billing"
+        ]
+      }
+    },
+    "/contracts/{id}/request-termination": {
+      "post": {
+        "description": "Submits a client termination request for the estate contract and notifies PSC administrators without immediately terminating the contract.",
+        "operationId": "ContractsController_requestTermination",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestContractTerminationDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Request Contract Termination (Client Estate Admin)",
+        "tags": [
+          "Contracts & Billing"
+        ]
+      }
+    },
+    "/contracts/{id}/termination-requests": {
+      "get": {
+        "operationId": "ContractsController_listTerminationRequests",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List Contract Termination Requests",
         "tags": [
           "Contracts & Billing"
         ]
@@ -5105,6 +5582,53 @@
           }
         ],
         "summary": "Mark approved payroll run as PAID with batch reference",
+        "tags": [
+          "Payroll, PAYE & PenCom Ledgers"
+        ]
+      }
+    },
+    "/psc/payroll/runs/{id}/reopen": {
+      "patch": {
+        "operationId": "PayrollController_reopenRun",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReopenPayrollRunDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Reopen an APPROVED or PAID payroll run for recalculation with an audit reason",
         "tags": [
           "Payroll, PAYE & PenCom Ledgers"
         ]
@@ -6804,6 +7328,54 @@
         ]
       }
     },
+    "/psc/clients/{id}/create-login": {
+      "post": {
+        "description": "Creates an ESTATE_ADMIN user linked to the client estate and triggers DDSafe Identity Service onboarding (email verification + password setup).",
+        "operationId": "ClientsController_createLogin",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateClientLoginDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Provision ESTATE_ADMIN Client Portal login credentials for a client organization",
+        "tags": [
+          "Client Directory, Comms & CSAT Ratings"
+        ]
+      }
+    },
     "/psc/estates": {
       "get": {
         "operationId": "ClientEstatesController_list",
@@ -7217,58 +7789,29 @@
         ]
       }
     },
-    "/psc/access-requests": {
-      "post": {
-        "description": "Submits an estate-specific access request to the Estate API. Remains PENDING until an Estate Admin approves a grant.",
-        "operationId": "PscSosController_submitAccessRequest",
-        "parameters": [
-          {
-            "name": "authorization",
-            "required": true,
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateEstateAccessRequestDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Estate access request submitted in PENDING status"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Submit Estate Access Request",
-        "tags": [
-          "PSC SOS Backup & Access Requests"
-        ]
-      },
+    "/client/shifts": {
       "get": {
-        "operationId": "PscSosController_listAccessRequests",
+        "description": "Returns shift assignments strictly scoped to the authenticated ESTATE_ADMIN estateId.",
+        "operationId": "ClientPortalController_listShifts",
         "parameters": [
           {
-            "name": "pscId",
-            "required": true,
+            "name": "startDate",
+            "required": false,
             "in": "query",
             "schema": {
               "type": "string"
             }
           },
           {
-            "name": "estateId",
+            "name": "endDate",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "guardId",
             "required": false,
             "in": "query",
             "schema": {
@@ -7286,140 +7829,17 @@
             "bearer": []
           }
         ],
-        "summary": "List Estate Access Requests",
+        "summary": "List Estate Shift Assignments (Client Scoped)",
         "tags": [
-          "PSC SOS Backup & Access Requests"
+          "Client Estate Portal"
         ]
       }
     },
-    "/psc/sos/access-requests": {
-      "post": {
-        "description": "Alias matching /_dds8/v1/psc/sos/access-requests. Submits an estate access request in PENDING status.",
-        "operationId": "PscSosController_submitSosAccessRequest",
-        "parameters": [
-          {
-            "name": "authorization",
-            "required": true,
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateEstateAccessRequestDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Estate SOS access request submitted in PENDING status"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Submit Estate SOS Access Request (Estate API path alias)",
-        "tags": [
-          "PSC SOS Backup & Access Requests"
-        ]
-      },
+    "/client/guards": {
       "get": {
-        "operationId": "PscSosController_listSosAccessRequests",
-        "parameters": [
-          {
-            "name": "pscId",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "estateId",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "List Estate SOS Access Requests (Estate API path alias)",
-        "tags": [
-          "PSC SOS Backup & Access Requests"
-        ]
-      }
-    },
-    "/psc/access-grants": {
-      "get": {
-        "description": "Returns estate-specific grants visible to the authenticated PSC.",
-        "operationId": "PscSosController_listAccessGrants",
-        "parameters": [
-          {
-            "name": "pscId",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "estateId",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "List Estate Access Grants for PSC (Read-Only)",
-        "tags": [
-          "PSC SOS Backup & Access Requests"
-        ]
-      }
-    },
-    "/psc/site-details": {
-      "post": {
-        "description": "Pushes site identity, address, security posts, and dispatch instructions to /_dds8/v1/psc/site-details.",
-        "operationId": "PscSosController_syncSiteDetails",
+        "description": "Returns deployed guards assigned to the authenticated ESTATE_ADMIN estateId with NDPA-sensitive personal/financial fields stripped.",
+        "operationId": "ClientPortalController_listGuards",
         "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SyncSiteDetailsDto"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": ""
@@ -7430,717 +7850,18 @@
             "bearer": []
           }
         ],
-        "summary": "Synchronize Site Operational Details to Estate API",
+        "summary": "List Guards Assigned to Estate (Client-Safe Projection)",
         "tags": [
-          "PSC SOS Backup & Access Requests"
+          "Client Estate Portal"
         ]
-      },
+      }
+    },
+    "/client/incidents": {
       "get": {
-        "operationId": "PscSosController_listSiteDetails",
+        "operationId": "ClientPortalController_listIncidents",
         "parameters": [
           {
-            "name": "pscId",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "estateId",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "List Synchronized Site Details",
-        "tags": [
-          "PSC SOS Backup & Access Requests"
-        ]
-      }
-    },
-    "/psc/integration/sos-backup-requests": {
-      "post": {
-        "description": "Evaluates SOS subscription, active PSC company, Supreme Guard membership, and unexpired SOS_LOCATION grant before creating an inbox item. Deduplicates repeat requests for the same incidentId.",
-        "operationId": "PscSosController_routeSosBackupRequest",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RouteSosBackupRequestDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Route Guard SOS Backup Request to PSC Supreme Guard Inbox",
-        "tags": [
-          "PSC SOS Backup & Access Requests"
-        ]
-      }
-    },
-    "/psc/sos/inbox": {
-      "get": {
-        "description": "Re-checks active PSC company, Supreme Guard membership, grant expiry, and SOS_LOCATION scope on every read. Strips relatedIncident unless INCIDENTS is also granted.",
-        "operationId": "PscSosController_listInbox",
-        "parameters": [
-          {
-            "name": "status",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "enum": [
-                "PENDING",
-                "ACKNOWLEDGED",
-                "DISPATCHED",
-                "RESOLVED"
-              ],
-              "type": "string"
-            }
-          },
-          {
-            "name": "authorization",
-            "required": true,
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "List PSC Supreme Guard SOS Backup Inbox",
-        "tags": [
-          "PSC SOS Backup & Access Requests"
-        ]
-      }
-    },
-    "/psc/sos/inbox/{itemId}": {
-      "get": {
-        "operationId": "PscSosController_getInboxItem",
-        "parameters": [
-          {
-            "name": "itemId",
-            "required": true,
-            "in": "path",
-            "description": "SOS Inbox Item ID",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Get Single SOS Backup Inbox Item",
-        "tags": [
-          "PSC SOS Backup & Access Requests"
-        ]
-      }
-    },
-    "/psc/sos/inbox/{itemId}/acknowledge": {
-      "post": {
-        "operationId": "PscSosController_acknowledgeInboxItem",
-        "parameters": [
-          {
-            "name": "itemId",
-            "required": true,
-            "in": "path",
-            "description": "SOS Inbox Item ID",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "authorization",
-            "required": true,
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AcknowledgeSosBackupDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Acknowledge SOS Backup Request (Supreme Guard)",
-        "tags": [
-          "PSC SOS Backup & Access Requests"
-        ]
-      }
-    },
-    "/psc/sos/inbox/{itemId}/dispatch": {
-      "post": {
-        "operationId": "PscSosController_dispatchInboxItem",
-        "parameters": [
-          {
-            "name": "itemId",
-            "required": true,
-            "in": "path",
-            "description": "SOS Inbox Item ID",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "authorization",
-            "required": true,
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DispatchSosBackupDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Record SOS Backup Dispatch / Coordination (Supreme Guard)",
-        "tags": [
-          "PSC SOS Backup & Access Requests"
-        ]
-      }
-    },
-    "/psc/register": {
-      "post": {
-        "description": "Creates the PSC company record and initial Super Admin account, then automatically runs QoreID CAC verification and NSCDC licence verification (falling back to PENDING_VERIFICATION only if QoreID is temporarily unavailable).",
-        "operationId": "PscCompanyController_register",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/RegisterPscDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "PSC registered and automatically verified via QoreID (or left in PENDING_VERIFICATION / REJECTED depending on verification outcome)"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Register PSC Company (Step 1)",
-        "tags": [
-          "PSC Company & Activation"
-        ]
-      }
-    },
-    "/psc/{id}/verify-cac": {
-      "post": {
-        "description": "Verifies the PSC Corporate Affairs Commission (CAC) registration number and legal company name against QoreID API and updates verification status.",
-        "operationId": "PscCompanyController_verifyCac",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "description": "PSC Company ID",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VerifyPscCacDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "QoreID CAC verification completed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/QoreIdCacVerificationResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Verify PSC CAC Registration via QoreID (Step 2)",
-        "tags": [
-          "PSC Company & Activation"
-        ]
-      }
-    },
-    "/psc/{id}/verification": {
-      "get": {
-        "description": "Retrieves the current CAC verification status, QoreID provider reference, and matched CAC registry metadata for a PSC.",
-        "operationId": "PscCompanyController_getVerificationStatus",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "description": "PSC Company ID",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Get PSC QoreID CAC Verification Status (Step 2)",
-        "tags": [
-          "PSC Company & Activation"
-        ]
-      }
-    },
-    "/psc/qoreid/webhook": {
-      "post": {
-        "description": "Receives asynchronous CAC verification callbacks from QoreID with HMAC-SHA512 signature verification.",
-        "operationId": "PscCompanyController_handleQoreIdWebhook",
-        "parameters": [
-          {
-            "name": "x-qoreid-signature",
-            "required": true,
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "x-verifyme-signature",
-            "required": true,
-            "in": "header",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "QoreID webhook processed"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "QoreID CAC Verification Webhook Endpoint",
-        "tags": [
-          "PSC Company & Activation"
-        ]
-      }
-    },
-    "/psc/{id}/eligibility": {
-      "get": {
-        "description": "Evaluates whether the PSC qualifies for the dedicated multi-site product (>= 3 verified estates rule).",
-        "operationId": "PscCompanyController_checkEligibility",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Check Multi-Site Eligibility (Step 2)",
-        "tags": [
-          "PSC Company & Activation"
-        ]
-      }
-    },
-    "/psc/{id}/activate": {
-      "post": {
-        "description": "Activates the multi-site workspace for an eligible PSC once commercial terms and payment are finalized.",
-        "operationId": "PscCompanyController_activateProduct",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ActivateProductDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Activate Multi-Site Product (Step 3)",
-        "tags": [
-          "PSC Company & Activation"
-        ]
-      }
-    },
-    "/psc/{id}": {
-      "get": {
-        "description": "Retrieves current company profile, compliance details, and activation status.",
-        "operationId": "PscCompanyController_getProfile",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Get PSC Company Profile",
-        "tags": [
-          "PSC Company & Activation"
-        ]
-      },
-      "patch": {
-        "description": "Updates company profile, branding, NSCDC licence details, expiry dates, and compliance documents.",
-        "operationId": "PscCompanyController_updateProfile",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdatePscProfileDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Update PSC Company Profile & Licences (Step 4)",
-        "tags": [
-          "PSC Company & Activation"
-        ]
-      }
-    },
-    "/psc/{id}/verify-nscdc": {
-      "post": {
-        "description": "Validates NSCDC licence number and expiry compliance for the PSC company.",
-        "operationId": "PscCompanyController_verifyNscdc",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Verify PSC NSCDC Licence Certification (Step 1 & 2)",
-        "tags": [
-          "PSC Company & Activation"
-        ]
-      }
-    },
-    "/standby-pool": {
-      "get": {
-        "description": "Supreme Guard console endpoint. Searches and returns all active, vetted guards who are free of overlapping shift assignments during the requested time window.",
-        "operationId": "StandbyPoolController_getStandbyGuards",
-        "parameters": [
-          {
-            "name": "pscId",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "shiftStartTime",
-            "required": false,
-            "in": "query",
-            "description": "Desired coverage start time",
-            "schema": {
-              "example": "2026-11-01T06:00:00.000Z",
-              "type": "string"
-            }
-          },
-          {
-            "name": "shiftEndTime",
-            "required": false,
-            "in": "query",
-            "description": "Desired coverage end time",
-            "schema": {
-              "example": "2026-11-01T18:00:00.000Z",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Get Available Standby Guards (Step 13)",
-        "tags": [
-          "Standby Pool"
-        ]
-      }
-    },
-    "/standby-pool/dispatch-replacement": {
-      "post": {
-        "description": "Instantly allocates a standby guard to replace an uncovered or no-show shift. Marks the previous assignment as REPLACED, preserves the complete replacement audit trail, and publishes updated coverage.",
-        "operationId": "StandbyPoolController_dispatchReplacement",
-        "parameters": [
-          {
-            "name": "pscId",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DispatchReplacementDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Replacement dispatched and shift re-assigned"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Rapid Replacement Dispatch (Step 13)",
-        "tags": [
-          "Standby Pool"
-        ]
-      }
-    },
-    "/reports/generate": {
-      "post": {
-        "description": "Compiles real operational records (attendance rate %, patrol SLA compliance %, incidents, audits) for a specified estate and reporting period.",
-        "operationId": "ReportsController_generateReport",
-        "parameters": [
-          {
-            "name": "pscId",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/GenerateReportDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": "Service report compiled in draft"
-          }
-        },
-        "security": [
-          {
-            "bearer": []
-          }
-        ],
-        "summary": "Generate Client Service Report (Step 15)",
-        "tags": [
-          "Client Portal / Service Report"
-        ]
-      }
-    },
-    "/reports": {
-      "get": {
-        "description": "Retrieves generated service reports. Enforces strict estate isolation: client accounts only see their own estate reports.",
-        "operationId": "ReportsController_listReports",
-        "parameters": [
-          {
-            "name": "pscId",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "estateId",
-            "required": false,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "clientOnly",
+            "name": "isSos",
             "required": false,
             "in": "query",
             "schema": {
@@ -8158,42 +7879,16 @@
             "bearer": []
           }
         ],
-        "summary": "List Service Reports",
+        "summary": "List Estate Security Incidents (Client Scoped)",
         "tags": [
-          "Client Portal / Service Report"
+          "Client Estate Portal"
         ]
       }
     },
-    "/reports/{id}": {
+    "/client/invoices": {
       "get": {
-        "operationId": "ReportsController_getReport",
-        "parameters": [
-          {
-            "name": "pscId",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "clientEstateId",
-            "required": false,
-            "in": "query",
-            "description": "Client Estate ID for isolation check",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+        "operationId": "ClientPortalController_listInvoices",
+        "parameters": [],
         "responses": {
           "200": {
             "description": ""
@@ -8204,34 +7899,16 @@
             "bearer": []
           }
         ],
-        "summary": "Get Service Report Details",
+        "summary": "List Estate Billing Invoices (Client Scoped)",
         "tags": [
-          "Client Portal / Service Report"
+          "Client Estate Portal"
         ]
       }
     },
-    "/reports/{id}/publish": {
-      "patch": {
-        "description": "Publishes reviewed service report, making it visible to the Estate Admin on their portal.",
-        "operationId": "ReportsController_publishReport",
-        "parameters": [
-          {
-            "name": "pscId",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
+    "/client/contracts": {
+      "get": {
+        "operationId": "ClientPortalController_listContracts",
+        "parameters": [],
         "responses": {
           "200": {
             "description": ""
@@ -8242,9 +7919,9 @@
             "bearer": []
           }
         ],
-        "summary": "Publish Report to Client Portal (Step 15)",
+        "summary": "List Estate Security Contracts (Client Scoped)",
         "tags": [
-          "Client Portal / Service Report"
+          "Client Estate Portal"
         ]
       }
     },
@@ -8322,6 +7999,147 @@
           }
         ],
         "summary": "List Invoices",
+        "tags": [
+          "Contracts & Billing"
+        ]
+      }
+    },
+    "/billing/invoices/{id}/submit": {
+      "patch": {
+        "operationId": "BillingController_submitInvoice",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceWorkflowActionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Submit a DRAFT invoice for two-person approval",
+        "tags": [
+          "Contracts & Billing"
+        ]
+      }
+    },
+    "/billing/invoices/{id}/approve": {
+      "patch": {
+        "operationId": "BillingController_approveInvoice",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceWorkflowActionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Approve a submitted invoice (two-person separation of duties enforced)",
+        "tags": [
+          "Contracts & Billing"
+        ]
+      }
+    },
+    "/billing/invoices/{id}/issue": {
+      "patch": {
+        "operationId": "BillingController_issueInvoice",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceWorkflowActionDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Issue an approved invoice to the estate client",
         "tags": [
           "Contracts & Billing"
         ]
@@ -8650,6 +8468,1037 @@
         ]
       }
     },
+    "/psc/register": {
+      "post": {
+        "description": "Creates the PSC company record and initial Super Admin account, then automatically runs QoreID CAC verification and NSCDC licence verification (falling back to PENDING_VERIFICATION only if QoreID is temporarily unavailable).",
+        "operationId": "PscCompanyController_register",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterPscDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "PSC registered and automatically verified via QoreID (or left in PENDING_VERIFICATION / REJECTED depending on verification outcome)"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Register PSC Company (Step 1)",
+        "tags": [
+          "PSC Company & Activation"
+        ]
+      }
+    },
+    "/psc/{id}/verify-cac": {
+      "post": {
+        "description": "Verifies the PSC Corporate Affairs Commission (CAC) registration number and legal company name against QoreID API and updates verification status.",
+        "operationId": "PscCompanyController_verifyCac",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "PSC Company ID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyPscCacDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "QoreID CAC verification completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QoreIdCacVerificationResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Verify PSC CAC Registration via QoreID (Step 2)",
+        "tags": [
+          "PSC Company & Activation"
+        ]
+      }
+    },
+    "/psc/{id}/verification": {
+      "get": {
+        "description": "Retrieves the current CAC verification status, QoreID provider reference, and matched CAC registry metadata for a PSC.",
+        "operationId": "PscCompanyController_getVerificationStatus",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "description": "PSC Company ID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get PSC QoreID CAC Verification Status (Step 2)",
+        "tags": [
+          "PSC Company & Activation"
+        ]
+      }
+    },
+    "/psc/qoreid/webhook": {
+      "post": {
+        "description": "Receives asynchronous CAC verification callbacks from QoreID with HMAC-SHA512 signature verification.",
+        "operationId": "PscCompanyController_handleQoreIdWebhook",
+        "parameters": [
+          {
+            "name": "x-qoreid-signature",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "x-verifyme-signature",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "QoreID webhook processed"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "QoreID CAC Verification Webhook Endpoint",
+        "tags": [
+          "PSC Company & Activation"
+        ]
+      }
+    },
+    "/psc/{id}/eligibility": {
+      "get": {
+        "description": "Evaluates whether the PSC qualifies for the dedicated multi-site product (>= 3 verified estates rule).",
+        "operationId": "PscCompanyController_checkEligibility",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Check Multi-Site Eligibility (Step 2)",
+        "tags": [
+          "PSC Company & Activation"
+        ]
+      }
+    },
+    "/psc/{id}/activate": {
+      "post": {
+        "description": "Activates the multi-site workspace for an eligible PSC once commercial terms and payment are finalized.",
+        "operationId": "PscCompanyController_activateProduct",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivateProductDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Activate Multi-Site Product (Step 3)",
+        "tags": [
+          "PSC Company & Activation"
+        ]
+      }
+    },
+    "/psc/{id}": {
+      "get": {
+        "description": "Retrieves current company profile, compliance details, and activation status.",
+        "operationId": "PscCompanyController_getProfile",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get PSC Company Profile",
+        "tags": [
+          "PSC Company & Activation"
+        ]
+      },
+      "patch": {
+        "description": "Updates company profile, branding, NSCDC licence details, expiry dates, and compliance documents.",
+        "operationId": "PscCompanyController_updateProfile",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePscProfileDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Update PSC Company Profile & Licences (Step 4)",
+        "tags": [
+          "PSC Company & Activation"
+        ]
+      }
+    },
+    "/psc/{id}/verify-nscdc": {
+      "post": {
+        "description": "Validates NSCDC licence number format and expiry compliance and queues it for manual D-Degree Admin verification.",
+        "operationId": "PscCompanyController_verifyNscdc",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Validate PSC NSCDC Licence Certification (Step 1 & 2)",
+        "tags": [
+          "PSC Company & Activation"
+        ]
+      }
+    },
+    "/psc/access-requests": {
+      "post": {
+        "description": "Submits an estate-specific access request to the Estate API. Remains PENDING until an Estate Admin approves a grant.",
+        "operationId": "PscSosController_submitAccessRequest",
+        "parameters": [
+          {
+            "name": "authorization",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEstateAccessRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Estate access request submitted in PENDING status"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Submit Estate Access Request",
+        "tags": [
+          "PSC SOS Backup & Access Requests"
+        ]
+      },
+      "get": {
+        "operationId": "PscSosController_listAccessRequests",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "estateId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List Estate Access Requests",
+        "tags": [
+          "PSC SOS Backup & Access Requests"
+        ]
+      }
+    },
+    "/psc/sos/access-requests": {
+      "post": {
+        "description": "Alias matching /_dds8/v1/psc/sos/access-requests. Submits an estate access request in PENDING status.",
+        "operationId": "PscSosController_submitSosAccessRequest",
+        "parameters": [
+          {
+            "name": "authorization",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateEstateAccessRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Estate SOS access request submitted in PENDING status"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Submit Estate SOS Access Request (Estate API path alias)",
+        "tags": [
+          "PSC SOS Backup & Access Requests"
+        ]
+      },
+      "get": {
+        "operationId": "PscSosController_listSosAccessRequests",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "estateId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List Estate SOS Access Requests (Estate API path alias)",
+        "tags": [
+          "PSC SOS Backup & Access Requests"
+        ]
+      }
+    },
+    "/psc/access-grants": {
+      "get": {
+        "description": "Returns estate-specific grants visible to the authenticated PSC.",
+        "operationId": "PscSosController_listAccessGrants",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "estateId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List Estate Access Grants for PSC (Read-Only)",
+        "tags": [
+          "PSC SOS Backup & Access Requests"
+        ]
+      }
+    },
+    "/psc/site-details": {
+      "post": {
+        "description": "Pushes site identity, address, security posts, and dispatch instructions to /_dds8/v1/psc/site-details.",
+        "operationId": "PscSosController_syncSiteDetails",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SyncSiteDetailsDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Synchronize Site Operational Details to Estate API",
+        "tags": [
+          "PSC SOS Backup & Access Requests"
+        ]
+      },
+      "get": {
+        "operationId": "PscSosController_listSiteDetails",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "estateId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List Synchronized Site Details",
+        "tags": [
+          "PSC SOS Backup & Access Requests"
+        ]
+      }
+    },
+    "/psc/integration/sos-backup-requests": {
+      "post": {
+        "description": "Evaluates SOS subscription, active PSC company, Supreme Guard membership, and unexpired SOS_LOCATION grant before creating an inbox item. Deduplicates repeat requests for the same incidentId.",
+        "operationId": "PscSosController_routeSosBackupRequest",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteSosBackupRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Route Guard SOS Backup Request to PSC Supreme Guard Inbox",
+        "tags": [
+          "PSC SOS Backup & Access Requests"
+        ]
+      }
+    },
+    "/psc/sos/inbox": {
+      "get": {
+        "description": "Re-checks active PSC company, user membership, grant expiry, and SOS_LOCATION scope on every read. Strips relatedIncident unless INCIDENTS is also granted.",
+        "operationId": "PscSosController_listInbox",
+        "parameters": [
+          {
+            "name": "status",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "enum": [
+                "PENDING",
+                "ACKNOWLEDGED",
+                "DISPATCHED",
+                "RESOLVED"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List PSC SOS Backup Inbox (Supreme Guard, PSC Super-Admin & PSC Admin)",
+        "tags": [
+          "PSC SOS Backup & Access Requests"
+        ]
+      }
+    },
+    "/psc/sos/inbox/{itemId}": {
+      "get": {
+        "operationId": "PscSosController_getInboxItem",
+        "parameters": [
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "description": "SOS Inbox Item ID",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get Single SOS Backup Inbox Item (Supreme Guard, PSC Super-Admin & PSC Admin)",
+        "tags": [
+          "PSC SOS Backup & Access Requests"
+        ]
+      }
+    },
+    "/psc/sos/inbox/{itemId}/acknowledge": {
+      "post": {
+        "operationId": "PscSosController_acknowledgeInboxItem",
+        "parameters": [
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "description": "SOS Inbox Item ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcknowledgeSosBackupDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Acknowledge SOS Backup Request (Supreme Guard)",
+        "tags": [
+          "PSC SOS Backup & Access Requests"
+        ]
+      }
+    },
+    "/psc/sos/inbox/{itemId}/dispatch": {
+      "post": {
+        "operationId": "PscSosController_dispatchInboxItem",
+        "parameters": [
+          {
+            "name": "itemId",
+            "required": true,
+            "in": "path",
+            "description": "SOS Inbox Item ID",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "authorization",
+            "required": true,
+            "in": "header",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchSosBackupDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Record SOS Backup Dispatch / Coordination (Supreme Guard)",
+        "tags": [
+          "PSC SOS Backup & Access Requests"
+        ]
+      }
+    },
+    "/standby-pool": {
+      "get": {
+        "description": "Supreme Guard console endpoint. Searches and returns all active, vetted guards who are free of overlapping shift assignments during the requested time window.",
+        "operationId": "StandbyPoolController_getStandbyGuards",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "shiftStartTime",
+            "required": false,
+            "in": "query",
+            "description": "Desired coverage start time",
+            "schema": {
+              "example": "2026-11-01T06:00:00.000Z",
+              "type": "string"
+            }
+          },
+          {
+            "name": "shiftEndTime",
+            "required": false,
+            "in": "query",
+            "description": "Desired coverage end time",
+            "schema": {
+              "example": "2026-11-01T18:00:00.000Z",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get Available Standby Guards (Step 13)",
+        "tags": [
+          "Standby Pool"
+        ]
+      }
+    },
+    "/standby-pool/dispatch-replacement": {
+      "post": {
+        "description": "Instantly allocates a standby guard to replace an uncovered or no-show shift. Marks the previous assignment as REPLACED, preserves the complete replacement audit trail, and publishes updated coverage.",
+        "operationId": "StandbyPoolController_dispatchReplacement",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchReplacementDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Replacement dispatched and shift re-assigned"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Rapid Replacement Dispatch (Step 13)",
+        "tags": [
+          "Standby Pool"
+        ]
+      }
+    },
+    "/reports/generate": {
+      "post": {
+        "description": "Compiles real operational records (attendance rate %, patrol SLA compliance %, incidents, audits) for a specified estate and reporting period.",
+        "operationId": "ReportsController_generateReport",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateReportDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Service report compiled in draft"
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Generate Client Service Report (Step 15)",
+        "tags": [
+          "Client Portal / Service Report"
+        ]
+      }
+    },
+    "/reports": {
+      "get": {
+        "description": "Retrieves generated service reports. Enforces strict estate isolation: client accounts only see their own estate reports.",
+        "operationId": "ReportsController_listReports",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "estateId",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "clientOnly",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "List Service Reports",
+        "tags": [
+          "Client Portal / Service Report"
+        ]
+      }
+    },
+    "/reports/{id}": {
+      "get": {
+        "operationId": "ReportsController_getReport",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "clientEstateId",
+            "required": false,
+            "in": "query",
+            "description": "Client Estate ID for isolation check",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Get Service Report Details",
+        "tags": [
+          "Client Portal / Service Report"
+        ]
+      }
+    },
+    "/reports/{id}/publish": {
+      "patch": {
+        "description": "Publishes reviewed service report, making it visible to the Estate Admin on their portal.",
+        "operationId": "ReportsController_publishReport",
+        "parameters": [
+          {
+            "name": "pscId",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Publish Report to Client Portal (Step 15)",
+        "tags": [
+          "Client Portal / Service Report"
+        ]
+      }
+    },
     "/admin/psc/{id}/verify-cac": {
       "post": {
         "description": "Runs automated QoreID CAC verification for a PSC and updates its verification status and provider reference. Requires D_DEGREE_INTERNAL_ADMIN role.",
@@ -8715,6 +9564,36 @@
           }
         ],
         "summary": "Manual Verification Override (D-Degree Admin)",
+        "tags": [
+          "Platform Admin (D-Degree)"
+        ]
+      }
+    },
+    "/admin/psc/{id}/verify-nscdc": {
+      "patch": {
+        "description": "Manually approves (VERIFIED) or rejects (REJECTED) a PSC NSCDC operating licence after compliance review. Requires D_DEGREE_INTERNAL_ADMIN role.",
+        "operationId": "AdminController_reviewNscdcVerification",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "summary": "Manual NSCDC Licence Verification Review (D-Degree Admin)",
         "tags": [
           "Platform Admin (D-Degree)"
         ]
@@ -9339,6 +10218,44 @@
           "jobTitle",
           "role"
         ]
+      },
+      "UpdatePscUserDto": {
+        "type": "object",
+        "properties": {
+          "fullName": {
+            "type": "string",
+            "example": "Adebayo Ogunleye"
+          },
+          "phone": {
+            "type": "string",
+            "example": "+2348012345678"
+          },
+          "jobTitle": {
+            "type": "string",
+            "example": "Estate Facility Manager"
+          },
+          "department": {
+            "type": "string",
+            "example": "Operations"
+          },
+          "assignedSiteIds": {
+            "example": [
+              "site-001"
+            ],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "estateId": {
+            "type": "string",
+            "example": "estate-oderasafe"
+          },
+          "isActive": {
+            "type": "boolean",
+            "example": false
+          }
+        }
       },
       "CreateGrantDto": {
         "type": "object",
@@ -11005,6 +11922,24 @@
           "terminationReason"
         ]
       },
+      "RequestContractTerminationDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "example": "Switching security provider at end of quarter",
+            "description": "Client reason for requesting contract termination"
+          },
+          "preferredEndDate": {
+            "type": "string",
+            "example": "2026-12-31T23:59:59.000Z",
+            "description": "Preferred effective termination date"
+          }
+        },
+        "required": [
+          "reason"
+        ]
+      },
       "CreateServiceCategoryDto": {
         "type": "object",
         "properties": {
@@ -11598,6 +12533,19 @@
         },
         "required": [
           "paymentBatchRef"
+        ]
+      },
+      "ReopenPayrollRunDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "example": "Correction required for guard overtime hours before bank disbursement",
+            "description": "Mandatory audit reason for reopening an APPROVED or PAID payroll run"
+          }
+        },
+        "required": [
+          "reason"
         ]
       },
       "RemitLedgerDto": {
@@ -12287,6 +13235,43 @@
           }
         }
       },
+      "CreateClientLoginDto": {
+        "type": "object",
+        "properties": {
+          "estateId": {
+            "type": "string",
+            "example": "estate-oderasafe",
+            "description": "Estate ID to bind to the ESTATE_ADMIN account. If omitted, resolves from the first estate linked to this client organization."
+          },
+          "email": {
+            "type": "string",
+            "example": "estate.admin@oderasafe.com",
+            "description": "Defaults to the client organization primaryContactEmail"
+          },
+          "fullName": {
+            "type": "string",
+            "example": "Chief Emeka Nwosu",
+            "description": "Defaults to the client organization primaryContactName"
+          },
+          "phone": {
+            "type": "string",
+            "example": "+2348091112233",
+            "description": "Defaults to the client organization primaryContactPhone"
+          },
+          "jobTitle": {
+            "type": "string",
+            "example": "Estate Administrator",
+            "description": "Defaults to \"Estate Administrator\""
+          },
+          "password": {
+            "type": "string",
+            "example": "TempPass#2026!",
+            "minLength": 12,
+            "maxLength": 128,
+            "description": "Optional initial password for local staging fallback before Identity Service credentials are live"
+          }
+        }
+      },
       "CreateClientEstateDto": {
         "type": "object",
         "properties": {
@@ -12537,7 +13522,7 @@
           "pscResponse"
         ]
       },
-      "CreateEstateAccessRequestDto": {
+      "GenerateInvoiceDto": {
         "type": "object",
         "properties": {
           "estateId": {
@@ -12548,180 +13533,165 @@
             "type": "string",
             "example": "contract-oderasafe-001"
           },
-          "requestedScopes": {
-            "type": "array",
-            "example": [
-              "sos_location",
-              "incidents"
-            ],
-            "items": {
-              "type": "string",
-              "enum": [
-                "guards",
-                "patrol",
-                "incidents",
-                "sos_location"
-              ]
-            }
-          },
-          "note": {
+          "billingPeriod": {
             "type": "string",
-            "example": "Requesting SOS backup and location visibility for rapid emergency response."
+            "example": "2026-11",
+            "description": "Billing cycle format YYYY-MM"
+          },
+          "adjustmentAmount": {
+            "type": "number",
+            "example": 0,
+            "description": "Authorized contract adjustments or SLA deductions in NGN"
+          },
+          "dueDate": {
+            "type": "string",
+            "example": "2026-11-25T23:59:59.000Z",
+            "description": "Invoice payment due date"
+          },
+          "asDraft": {
+            "type": "boolean",
+            "example": false,
+            "description": "When true, creates the invoice in DRAFT status for two-person submit -> approve -> issue workflow"
           }
         },
         "required": [
           "estateId",
-          "requestedScopes"
+          "contractId",
+          "billingPeriod",
+          "dueDate"
         ]
       },
-      "SyncSiteDetailsDto": {
+      "InvoiceWorkflowActionDto": {
         "type": "object",
         "properties": {
-          "siteId": {
+          "notes": {
             "type": "string",
-            "example": "site-oderasafe-main"
-          }
-        },
-        "required": [
-          "siteId"
-        ]
-      },
-      "RouteSosLocationDto": {
-        "type": "object",
-        "properties": {
-          "zone": {
-            "type": "string",
-            "example": "North Gate"
-          },
-          "locationDescription": {
-            "type": "string",
-            "example": "North Gate Perimeter Beat"
-          },
-          "latitude": {
-            "type": "number",
-            "example": 6.5244
-          },
-          "longitude": {
-            "type": "number",
-            "example": 3.3792
+            "example": "Verified shift count and VAT calculation",
+            "description": "Optional audit notes for submit, approve, or issue step"
           }
         }
       },
-      "RouteSosRelatedIncidentDto": {
+      "RecordPaymentDto": {
         "type": "object",
         "properties": {
-          "id": {
-            "type": "string",
-            "example": "inc-sos-estate-002"
+          "amount": {
+            "type": "number",
+            "example": 2633750,
+            "description": "Amount paid in NGN"
           },
-          "title": {
+          "paymentMethod": {
             "type": "string",
-            "example": "Perimeter intrusion alarm at North Gate"
+            "example": "BANK_TRANSFER",
+            "enum": [
+              "BANK_TRANSFER",
+              "DIRECT_DEBIT",
+              "CHEQUE",
+              "PAYMENT_GATEWAY",
+              "PAYSTACK"
+            ]
           },
-          "description": {
+          "paymentReference": {
             "type": "string",
-            "example": "Guard pressed distress button during gate confrontation."
+            "example": "TRX-FBN-20261102-9988",
+            "description": "Bank transaction or gateway reference"
           },
-          "severity": {
+          "notes": {
             "type": "string",
-            "example": "CRITICAL"
-          },
-          "status": {
-            "type": "string",
-            "example": "ACTIVE"
+            "example": "Paid in full via corporate treasury transfer"
           }
         },
         "required": [
-          "id",
-          "title",
-          "severity",
-          "status"
+          "amount",
+          "paymentMethod",
+          "paymentReference"
         ]
       },
-      "RouteSosBackupRequestDto": {
+      "InitializeInvoicePaymentDto": {
         "type": "object",
         "properties": {
-          "incidentId": {
+          "email": {
             "type": "string",
-            "example": "inc-sos-estate-002"
+            "example": "billing@oderasafe.ng",
+            "description": "Email address of the estate representative making the payment"
           },
-          "sosId": {
+          "amount": {
+            "type": "number",
+            "example": 2633750,
+            "description": "Amount to pay in NGN. If omitted, defaults to the full invoice balanceDue."
+          },
+          "callbackUrl": {
             "type": "string",
-            "example": "sos-estate-002"
+            "example": "https://psc.ddsafe.ng/billing/receipt?cycle=2026-11",
+            "description": "Custom URL to redirect user after completing Paystack checkout"
+          }
+        }
+      },
+      "PaystackPaymentInitResultDto": {
+        "type": "object",
+        "properties": {
+          "authorizationUrl": {
+            "type": "string",
+            "example": "https://checkout.paystack.com/0123456789"
           },
+          "accessCode": {
+            "type": "string",
+            "example": "0123456789"
+          },
+          "reference": {
+            "type": "string",
+            "example": "PAY-INV-CNT-ODERA-2026-001-202611-1730000000"
+          },
+          "amount": {
+            "type": "number",
+            "example": 2633750,
+            "description": "Amount in NGN"
+          },
+          "currency": {
+            "type": "string",
+            "example": "NGN"
+          }
+        },
+        "required": [
+          "authorizationUrl",
+          "accessCode",
+          "reference",
+          "amount",
+          "currency"
+        ]
+      },
+      "InitializeSubscriptionPaymentDto": {
+        "type": "object",
+        "properties": {
           "pscId": {
             "type": "string",
-            "example": "psc-secureforce-001"
+            "example": "psc-secureforce-001",
+            "description": "PSC company ID activating multi-site product"
           },
-          "estateId": {
+          "billingFrequency": {
             "type": "string",
-            "example": "estate-oderasafe"
-          },
-          "estateName": {
-            "type": "string",
-            "example": "OderaSafe Estate"
-          },
-          "guardId": {
-            "type": "string",
-            "example": "guard-001"
-          },
-          "guardName": {
-            "type": "string",
-            "example": "Emeka Okafor"
-          },
-          "category": {
-            "type": "string",
-            "example": "SECURITY_THREAT"
-          },
-          "requestType": {
-            "type": "string",
+            "example": "ANNUAL",
             "enum": [
-              "IMMEDIATE",
-              "LATER"
+              "MONTHLY",
+              "ANNUAL"
             ],
-            "example": "IMMEDIATE"
+            "description": "Subscription billing frequency for PSC multi-site platform"
           },
-          "estateSosSubscriptionActive": {
-            "type": "boolean",
-            "example": true,
-            "description": "Whether SOS is active on the estate subscription. Defaults to true if omitted."
+          "email": {
+            "type": "string",
+            "example": "admin@secureforce.ng",
+            "description": "PSC administrator email for billing receipts"
           },
-          "location": {
-            "$ref": "#/components/schemas/RouteSosLocationDto"
-          },
-          "relatedIncident": {
-            "$ref": "#/components/schemas/RouteSosRelatedIncidentDto"
+          "callbackUrl": {
+            "type": "string",
+            "example": "https://psc.ddsafe.ng/onboarding/activation-success",
+            "description": "Custom URL to redirect user after completing Paystack checkout"
           }
         },
         "required": [
-          "incidentId",
           "pscId",
-          "estateId",
-          "guardId"
+          "billingFrequency",
+          "email"
         ]
-      },
-      "AcknowledgeSosBackupDto": {
-        "type": "object",
-        "properties": {
-          "note": {
-            "type": "string",
-            "example": "Supreme Guard console acknowledged SOS. Verifying nearest patrol."
-          }
-        }
-      },
-      "DispatchSosBackupDto": {
-        "type": "object",
-        "properties": {
-          "note": {
-            "type": "string",
-            "example": "Dispatched rapid response patrol van (ETA 4 minutes)."
-          },
-          "backupGuardId": {
-            "type": "string",
-            "example": "guard-001",
-            "description": "Optional eligible PSC guard ID to link with local PSC dispatch records"
-          }
-        }
       },
       "ComplianceDocumentDto": {
         "type": "object",
@@ -13001,6 +13971,192 @@
           }
         }
       },
+      "CreateEstateAccessRequestDto": {
+        "type": "object",
+        "properties": {
+          "estateId": {
+            "type": "string",
+            "example": "estate-oderasafe"
+          },
+          "contractId": {
+            "type": "string",
+            "example": "contract-oderasafe-001"
+          },
+          "requestedScopes": {
+            "type": "array",
+            "example": [
+              "sos_location",
+              "incidents"
+            ],
+            "items": {
+              "type": "string",
+              "enum": [
+                "guards",
+                "patrol",
+                "incidents",
+                "sos_location"
+              ]
+            }
+          },
+          "note": {
+            "type": "string",
+            "example": "Requesting SOS backup and location visibility for rapid emergency response."
+          }
+        },
+        "required": [
+          "estateId",
+          "requestedScopes"
+        ]
+      },
+      "SyncSiteDetailsDto": {
+        "type": "object",
+        "properties": {
+          "siteId": {
+            "type": "string",
+            "example": "site-oderasafe-main"
+          }
+        },
+        "required": [
+          "siteId"
+        ]
+      },
+      "RouteSosLocationDto": {
+        "type": "object",
+        "properties": {
+          "zone": {
+            "type": "string",
+            "example": "North Gate"
+          },
+          "locationDescription": {
+            "type": "string",
+            "example": "North Gate Perimeter Beat"
+          },
+          "latitude": {
+            "type": "number",
+            "example": 6.5244
+          },
+          "longitude": {
+            "type": "number",
+            "example": 3.3792
+          }
+        }
+      },
+      "RouteSosRelatedIncidentDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "inc-sos-estate-002"
+          },
+          "title": {
+            "type": "string",
+            "example": "Perimeter intrusion alarm at North Gate"
+          },
+          "description": {
+            "type": "string",
+            "example": "Guard pressed distress button during gate confrontation."
+          },
+          "severity": {
+            "type": "string",
+            "example": "CRITICAL"
+          },
+          "status": {
+            "type": "string",
+            "example": "ACTIVE"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "severity",
+          "status"
+        ]
+      },
+      "RouteSosBackupRequestDto": {
+        "type": "object",
+        "properties": {
+          "incidentId": {
+            "type": "string",
+            "example": "inc-sos-estate-002"
+          },
+          "sosId": {
+            "type": "string",
+            "example": "sos-estate-002"
+          },
+          "pscId": {
+            "type": "string",
+            "example": "psc-secureforce-001"
+          },
+          "estateId": {
+            "type": "string",
+            "example": "estate-oderasafe"
+          },
+          "estateName": {
+            "type": "string",
+            "example": "OderaSafe Estate"
+          },
+          "guardId": {
+            "type": "string",
+            "example": "guard-001"
+          },
+          "guardName": {
+            "type": "string",
+            "example": "Emeka Okafor"
+          },
+          "category": {
+            "type": "string",
+            "example": "SECURITY_THREAT"
+          },
+          "requestType": {
+            "type": "string",
+            "enum": [
+              "IMMEDIATE",
+              "LATER"
+            ],
+            "example": "IMMEDIATE"
+          },
+          "estateSosSubscriptionActive": {
+            "type": "boolean",
+            "example": true,
+            "description": "Whether SOS is active on the estate subscription. Defaults to true if omitted."
+          },
+          "location": {
+            "$ref": "#/components/schemas/RouteSosLocationDto"
+          },
+          "relatedIncident": {
+            "$ref": "#/components/schemas/RouteSosRelatedIncidentDto"
+          }
+        },
+        "required": [
+          "incidentId",
+          "pscId",
+          "estateId",
+          "guardId"
+        ]
+      },
+      "AcknowledgeSosBackupDto": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "example": "Supreme Guard console acknowledged SOS. Verifying nearest patrol."
+          }
+        }
+      },
+      "DispatchSosBackupDto": {
+        "type": "object",
+        "properties": {
+          "note": {
+            "type": "string",
+            "example": "Dispatched rapid response patrol van (ETA 4 minutes)."
+          },
+          "backupGuardId": {
+            "type": "string",
+            "example": "guard-001",
+            "description": "Optional eligible PSC guard ID to link with local PSC dispatch records"
+          }
+        }
+      },
       "DispatchReplacementDto": {
         "type": "object",
         "properties": {
@@ -13054,162 +14210,6 @@
           "reportingPeriod",
           "startDate",
           "endDate"
-        ]
-      },
-      "GenerateInvoiceDto": {
-        "type": "object",
-        "properties": {
-          "estateId": {
-            "type": "string",
-            "example": "estate-oderasafe"
-          },
-          "contractId": {
-            "type": "string",
-            "example": "contract-oderasafe-001"
-          },
-          "billingPeriod": {
-            "type": "string",
-            "example": "2026-11",
-            "description": "Billing cycle format YYYY-MM"
-          },
-          "adjustmentAmount": {
-            "type": "number",
-            "example": 0,
-            "description": "Authorized contract adjustments or SLA deductions in NGN"
-          },
-          "dueDate": {
-            "type": "string",
-            "example": "2026-11-25T23:59:59.000Z",
-            "description": "Invoice payment due date"
-          }
-        },
-        "required": [
-          "estateId",
-          "contractId",
-          "billingPeriod",
-          "dueDate"
-        ]
-      },
-      "RecordPaymentDto": {
-        "type": "object",
-        "properties": {
-          "amount": {
-            "type": "number",
-            "example": 2633750,
-            "description": "Amount paid in NGN"
-          },
-          "paymentMethod": {
-            "type": "string",
-            "example": "BANK_TRANSFER",
-            "enum": [
-              "BANK_TRANSFER",
-              "DIRECT_DEBIT",
-              "CHEQUE",
-              "PAYMENT_GATEWAY",
-              "PAYSTACK"
-            ]
-          },
-          "paymentReference": {
-            "type": "string",
-            "example": "TRX-FBN-20261102-9988",
-            "description": "Bank transaction or gateway reference"
-          },
-          "notes": {
-            "type": "string",
-            "example": "Paid in full via corporate treasury transfer"
-          }
-        },
-        "required": [
-          "amount",
-          "paymentMethod",
-          "paymentReference"
-        ]
-      },
-      "InitializeInvoicePaymentDto": {
-        "type": "object",
-        "properties": {
-          "email": {
-            "type": "string",
-            "example": "billing@oderasafe.ng",
-            "description": "Email address of the estate representative making the payment"
-          },
-          "amount": {
-            "type": "number",
-            "example": 2633750,
-            "description": "Amount to pay in NGN. If omitted, defaults to the full invoice balanceDue."
-          },
-          "callbackUrl": {
-            "type": "string",
-            "example": "https://psc.ddsafe.ng/billing/receipt?cycle=2026-11",
-            "description": "Custom URL to redirect user after completing Paystack checkout"
-          }
-        }
-      },
-      "PaystackPaymentInitResultDto": {
-        "type": "object",
-        "properties": {
-          "authorizationUrl": {
-            "type": "string",
-            "example": "https://checkout.paystack.com/0123456789"
-          },
-          "accessCode": {
-            "type": "string",
-            "example": "0123456789"
-          },
-          "reference": {
-            "type": "string",
-            "example": "PAY-INV-CNT-ODERA-2026-001-202611-1730000000"
-          },
-          "amount": {
-            "type": "number",
-            "example": 2633750,
-            "description": "Amount in NGN"
-          },
-          "currency": {
-            "type": "string",
-            "example": "NGN"
-          }
-        },
-        "required": [
-          "authorizationUrl",
-          "accessCode",
-          "reference",
-          "amount",
-          "currency"
-        ]
-      },
-      "InitializeSubscriptionPaymentDto": {
-        "type": "object",
-        "properties": {
-          "pscId": {
-            "type": "string",
-            "example": "psc-secureforce-001",
-            "description": "PSC company ID activating multi-site product"
-          },
-          "billingFrequency": {
-            "type": "string",
-            "example": "ANNUAL",
-            "enum": [
-              "MONTHLY",
-              "ANNUAL"
-            ],
-            "description": "Subscription billing frequency for PSC multi-site platform"
-          },
-          "email": {
-            "type": "string",
-            "example": "admin@secureforce.ng",
-            "description": "PSC administrator email for billing receipts"
-          },
-          "callbackUrl": {
-            "type": "string",
-            "example": "https://psc.ddsafe.ng/onboarding/activation-success",
-            "description": "Custom URL to redirect user after completing Paystack checkout"
-          }
-        },
-        "required": [
-          "pscId",
-          "billingFrequency",
-          "email"
         ]
       },
       "TogglePatrolGpsDto": {

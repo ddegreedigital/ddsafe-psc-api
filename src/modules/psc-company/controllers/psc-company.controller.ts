@@ -176,6 +176,9 @@ export class PscCompanyController {
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
     UserRole.PSC_BILLING_ADMIN,
+    UserRole.FINANCE_MANAGER,
+    UserRole.HR_MANAGER,
+    UserRole.INSPECTOR,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -215,17 +218,18 @@ export class PscCompanyController {
   )
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
-    summary: 'Verify PSC NSCDC Licence Certification (Step 1 & 2)',
+    summary: 'Validate PSC NSCDC Licence Certification (Step 1 & 2)',
     description:
-      'Validates NSCDC licence number and expiry compliance for the PSC company.',
+      'Validates NSCDC licence number format and expiry compliance and queues it for manual D-Degree Admin verification.',
   })
   async verifyNscdc(@Param('id') pscId: string) {
     const result = await this.pscCompanyService.verifyNscdcLicence(pscId);
-    return new ApiResponseDto(
-      result,
+    const message =
       result.nscdcVerificationStatus === 'VERIFIED'
         ? 'NSCDC licence verified successfully'
-        : `NSCDC verification failed: ${result.reason || 'Unverified'}`,
-    );
+        : result.nscdcVerificationStatus === 'PENDING'
+          ? 'NSCDC licence format and expiry validated; awaiting manual compliance review'
+          : `NSCDC verification failed: ${result.reason || 'Unverified'}`;
+    return new ApiResponseDto(result, message);
   }
 }

@@ -2201,7 +2201,8 @@ model PscCompany {
   isActivated                 Boolean               @default(false)
   activatedAt                 DateTime?
   subscriptionBillingFrequency String?
-  createdAt                   DateTime              @default(now())
+  guardInviteToken             String?
+  createdAt                    DateTime              @default(now())
   updatedAt                   DateTime              @updatedAt
 
   users                       PscUser[]
@@ -3076,5 +3077,44 @@ model PscEmailLog {
   @@index([pscId, status])
   @@index([recipientEmail])
   @@index([templateKey])
+}
+
+model PscContractTerminationRequest {
+  id                String    @id @default(uuid())
+  pscId             String
+  contractId        String
+  estateId          String
+  requestedByUserId String
+  requestedByEmail  String
+  reason            String
+  preferredEndDate  DateTime?
+  status            String    @default("PENDING")
+  reviewedByUserId  String?
+  reviewedAt        DateTime?
+  reviewNotes       String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([pscId, contractId])
+  @@index([pscId, estateId])
+}
+
+model PscNotification {
+  id        String    @id @default(uuid())
+  pscId     String
+  userId    String?
+  estateId  String?
+  type      String
+  severity  String    @default("INFO")
+  title     String
+  message   String
+  metadata  Json?
+  isRead    Boolean   @default(false)
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([pscId, userId, isRead])
+  @@index([pscId, estateId])
+  @@index([createdAt])
 }
 

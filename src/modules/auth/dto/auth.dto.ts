@@ -204,3 +204,42 @@ export class LogoutDto {
   @IsBoolean()
   allDevices?: boolean;
 }
+
+export class UpdatePscUserDto {
+  @ApiPropertyOptional({ example: 'Adebayo Ogunleye' })
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  fullName?: string;
+
+  @ApiPropertyOptional({ example: '+2348012345678' })
+  @IsOptional()
+  @IsString()
+  phone?: string;
+
+  @ApiPropertyOptional({ example: 'Estate Facility Manager' })
+  @IsOptional()
+  @IsString()
+  jobTitle?: string;
+
+  @ApiPropertyOptional({ example: 'Operations' })
+  @IsOptional()
+  @IsString()
+  department?: string;
+
+  @ApiPropertyOptional({ example: ['site-001'] })
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  assignedSiteIds?: string[];
+
+  @ApiPropertyOptional({ example: 'estate-oderasafe' })
+  @IsOptional()
+  @IsString()
+  estateId?: string;
+
+  @ApiPropertyOptional({ example: false })
+  @IsOptional()
+  @IsBoolean()
+  isActive?: boolean;
+}

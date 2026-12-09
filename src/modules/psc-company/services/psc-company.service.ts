@@ -616,27 +616,20 @@ export class PscCompanyService {
   async verifyNscdcLicence(pscId: string): Promise<{
     pscId: string;
     nscdcLicenceNumber: string;
-    nscdcVerificationStatus: 'VERIFIED' | 'REJECTED';
+    nscdcVerificationStatus: 'PENDING' | 'VERIFIED' | 'REJECTED';
     verifiedAt?: Date;
     reason?: string;
   }> {
     const company = await this.findById(pscId);
     const licence = (company.nscdcLicenceNumber || '').trim();
-    const upper = licence.toUpperCase();
 
-    let status: 'VERIFIED' | 'REJECTED' = 'VERIFIED';
-    let reason: string | undefined;
+    let status: 'PENDING' | 'REJECTED' = 'PENDING';
+    let reason: string | undefined =
+      'NSCDC licence format and expiry validated; awaiting manual compliance review by D-Degree Admin';
 
     if (!licence || licence.length < 5) {
       status = 'REJECTED';
       reason = 'NSCDC licence number is missing or invalid';
-    } else if (
-      upper.includes('INVALID') ||
-      upper.includes('EXPIRED') ||
-      upper.includes('REJECT')
-    ) {
-      status = 'REJECTED';
-      reason = 'NSCDC licence failed registry validation';
     } else if (
       company.nscdcLicenceExpiryDate &&
       new Date(company.nscdcLicenceExpiryDate) <= new Date()
@@ -657,8 +650,58 @@ export class PscCompanyService {
       pscId,
       nscdcLicenceNumber: company.nscdcLicenceNumber,
       nscdcVerificationStatus: status,
-      verifiedAt: status === 'VERIFIED' ? new Date() : undefined,
       reason,
+    };
+  }
+
+  /**
+   * Manually approves or rejects a PSC's NSCDC licence after compliance review.
+   */
+  async reviewNscdcLicence(
+    pscId: string,
+    status: 'VERIFIED' | 'REJECTED',
+    reason?: string,
+  ): Promise<{
+    pscId: string;
+    nscdcLicenceNumber: string;
+    nscdcVerificationStatus: 'VERIFIED' | 'REJECTED';
+    verifiedAt?: Date;
+    reason?: string;
+  }> {
+    if (status !== 'VERIFIED' && status !== 'REJECTED') {
+      throw new BadRequestException(
+        'NSCDC review status must be either VERIFIED or REJECTED',
+      );
+    }
+
+    const company = await this.findById(pscId);
+    const licence = (company.nscdcLicenceNumber || '').trim();
+
+    if (status === 'VERIFIED' && (!licence || licence.length < 5)) {
+      throw new BadRequestException(
+        'Cannot approve NSCDC verification without a valid licence number',
+      );
+    }
+
+    company.nscdcVerificationStatus = status;
+    this.companyMeta.set(pscId, {
+      nscdcLicenceExpiryDate: company.nscdcLicenceExpiryDate,
+      nscdcVerificationStatus: status,
+      complianceDocuments: company.complianceDocuments,
+    });
+    this.companies.set(pscId, company);
+
+    await this.estateSyncService?.enqueueCompanySync(company);
+
+    return {
+      pscId,
+      nscdcLicenceNumber: company.nscdcLicenceNumber,
+      nscdcVerificationStatus: status,
+      verifiedAt: status === 'VERIFIED' ? new Date() : undefined,
+      reason:
+        status === 'REJECTED'
+          ? reason || 'NSCDC licence rejected during manual compliance review'
+          : reason,
     };
   }
 

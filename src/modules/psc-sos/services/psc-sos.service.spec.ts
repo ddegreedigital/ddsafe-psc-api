@@ -275,14 +275,65 @@ describe('PscSosService - Access Requests, Scope Filtering & SOS Backup Inbox', 
       pscSosService.acknowledgeInboxItem(supremeGuardUser, 'sos-inbox-001', {}),
     ).rejects.toThrow(ForbiddenException);
 
-    // Non-Supreme-Guard cannot access inbox
+    // PSC_SUPER_ADMIN has read-only SOS inbox access; acknowledge/dispatch remain SUPREME_GUARD-only
     await pscCompanyService.setVerificationStatus(
       pscId,
       PscVerificationStatus.VERIFIED,
     );
-    await expect(pscSosService.listInbox(superAdminUser)).rejects.toThrow(
-      ForbiddenException,
+    const superAdminInbox = await pscSosService.listInbox(superAdminUser);
+    expect(superAdminInbox.length).toBeGreaterThanOrEqual(1);
+    const superAdminItem = await pscSosService.getInboxItem(
+      superAdminUser,
+      'sos-inbox-001',
     );
+    expect(superAdminItem.id).toBe('sos-inbox-001');
+    await expect(
+      pscSosService.acknowledgeInboxItem(superAdminUser, 'sos-inbox-001', {}),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      pscSosService.dispatchInboxItem(superAdminUser, 'sos-inbox-001', {
+        backupGuardId: 'guard-001',
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // PSC_ADMIN also has read-only SOS inbox access; acknowledge/dispatch remain SUPREME_GUARD-only
+    const invitedPscAdmin = await authService.inviteUser(pscId, {
+      fullName: 'PSC Ops Admin',
+      email: 'ops.admin@secureforce.ng',
+      phone: '+2348000000099',
+      jobTitle: 'Operations Admin',
+      role: UserRole.PSC_ADMIN,
+    });
+    const pscAdminUser: CurrentUserPayload = {
+      id: invitedPscAdmin.user.id,
+      email: invitedPscAdmin.user.email,
+      principalType: 'PSC_USER',
+      pscId,
+      roles: [UserRole.PSC_ADMIN],
+    };
+    const pscAdminInbox = await pscSosService.listInbox(pscAdminUser);
+    expect(pscAdminInbox.length).toBeGreaterThanOrEqual(1);
+    const pscAdminItem = await pscSosService.getInboxItem(
+      pscAdminUser,
+      'sos-inbox-001',
+    );
+    expect(pscAdminItem.id).toBe('sos-inbox-001');
+    await expect(
+      pscSosService.acknowledgeInboxItem(pscAdminUser, 'sos-inbox-001', {}),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      pscSosService.dispatchInboxItem(pscAdminUser, 'sos-inbox-001', {
+        backupGuardId: 'guard-001',
+      }),
+    ).rejects.toThrow(ForbiddenException);
+
+    // Non-ops roles (e.g. FINANCE_MANAGER) remain blocked from SOS inbox reads
+    await expect(
+      pscSosService.listInbox({
+        ...superAdminUser,
+        roles: [UserRole.FINANCE_MANAGER],
+      }),
+    ).rejects.toThrow(ForbiddenException);
   });
 
   it('acknowledges and dispatches backup with eligible guard validation and audit trail', async () => {

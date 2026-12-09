@@ -5,6 +5,7 @@ import {
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
   GuardProfile,
@@ -33,6 +34,7 @@ import {
 export class WorkforceService {
   // In-memory store; will be backed by Hub/PSC DB schema
   private guards: Map<string, GuardProfile> = new Map();
+  private inviteTokens: Map<string, string> = new Map();
 
   constructor(@Optional() private readonly prisma?: PrismaService) {
     // Seed initial guards for development and FE inspection
@@ -416,20 +418,78 @@ export class WorkforceService {
     return newGuard;
   }
 
-  async getOrGenerateInviteToken(pscId: string): Promise<{ pscId: string; inviteToken: string }> {
-    const cleanCode = pscId
-      .replace(/^psc-/i, '')
-      .replace(/[^a-zA-Z0-9]/g, '')
-      .toUpperCase()
-      .slice(0, 8) || 'DEFAULT';
-    const inviteToken = `INV-PSC-${cleanCode}`;
+  private buildInvitePrefix(pscId: string): string {
+    const cleanCode =
+      pscId
+        .replace(/^psc-/i, '')
+        .replace(/[^a-zA-Z0-9]/g, '')
+        .toUpperCase()
+        .slice(0, 8) || 'DEFAULT';
+    return `INV-PSC-${cleanCode}`;
+  }
+
+  private async getStoredInviteToken(pscId: string): Promise<string | null> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const company = await this.prisma.pscCompany.findUnique({
+          where: { id: pscId },
+          select: { guardInviteToken: true },
+        });
+        if (company?.guardInviteToken) {
+          this.inviteTokens.set(pscId, company.guardInviteToken);
+          return company.guardInviteToken;
+        }
+      } catch {
+        // Fallback to in-memory cache
+      }
+    }
+    return this.inviteTokens.get(pscId) || null;
+  }
+
+  private async persistInviteToken(pscId: string, inviteToken: string): Promise<void> {
+    this.inviteTokens.set(pscId, inviteToken);
+    if (this.prisma?.isDbConnected) {
+      try {
+        await this.prisma.pscCompany.update({
+          where: { id: pscId },
+          data: { guardInviteToken: inviteToken },
+        });
+      } catch {
+        // Fallback when company row doesn't exist in mock/offline mode
+      }
+    }
+  }
+
+  async getOrGenerateInviteToken(
+    pscId: string,
+  ): Promise<{ pscId: string; inviteToken: string }> {
+    const existing = await this.getStoredInviteToken(pscId);
+    if (existing) {
+      return { pscId, inviteToken: existing };
+    }
+    const suffix = crypto.randomBytes(2).toString('hex').toUpperCase();
+    const inviteToken = `${this.buildInvitePrefix(pscId)}-${suffix}`;
+    await this.persistInviteToken(pscId, inviteToken);
     return { pscId, inviteToken };
+  }
+
+  async rotateInviteToken(
+    pscId: string,
+  ): Promise<{ pscId: string; inviteToken: string; rotatedAt: Date }> {
+    const suffix = crypto.randomBytes(3).toString('hex').toUpperCase();
+    const inviteToken = `${this.buildInvitePrefix(pscId)}-${suffix}`;
+    await this.persistInviteToken(pscId, inviteToken);
+    return { pscId, inviteToken, rotatedAt: new Date() };
   }
 
   async selfOnboard(pscId: string, dto: GuardSelfOnboardDto): Promise<GuardProfile> {
     // Basic verification of invite code
     if (!dto.inviteToken.startsWith('INV-')) {
       throw new BadRequestException('Invalid or expired guard onboarding invite token');
+    }
+    const storedToken = await this.getStoredInviteToken(pscId);
+    if (storedToken && dto.inviteToken !== storedToken) {
+      throw new BadRequestException('Invalid or revoked guard onboarding invite token');
     }
 
     const employeeRef = `EMP-${Date.now().toString().slice(-6)}`;
@@ -729,6 +789,63 @@ export class WorkforceService {
     }
 
     return guard;
+  }
+
+  async listAllTrainings(
+    pscId: string,
+    query: { guardId?: string; status?: string; search?: string } = {},
+  ) {
+    const { guards } = await this.listGuards(pscId, { limit: 1000 });
+    const now = new Date();
+    const normalizedSearch = query.search?.trim().toLowerCase();
+    const normalizedStatus = query.status?.trim().toUpperCase();
+
+    const flattened = guards.flatMap((guard) => {
+      if (query.guardId && guard.id !== query.guardId) {
+        return [];
+      }
+      const guardName = `${guard.firstName} ${guard.lastName}`.trim();
+      return (guard.trainings || []).map((t) => {
+        const isExpired = Boolean(
+          t.expiryDate && new Date(t.expiryDate).getTime() < now.getTime(),
+        );
+        const computedStatus = isExpired ? 'EXPIRED' : 'VALID';
+        return {
+          ...t,
+          guardId: guard.id,
+          guardName,
+          employeeReferenceNumber: guard.employeeReferenceNumber,
+          status: computedStatus,
+        };
+      });
+    });
+
+    return flattened
+      .filter((item) => {
+        if (normalizedStatus && item.status !== normalizedStatus) {
+          return false;
+        }
+        if (normalizedSearch) {
+          const haystack = [
+            item.courseTitle,
+            item.institution,
+            item.guardName,
+            item.employeeReferenceNumber,
+          ]
+            .filter(Boolean)
+            .join(' ')
+            .toLowerCase();
+          if (!haystack.includes(normalizedSearch)) {
+            return false;
+          }
+        }
+        return true;
+      })
+      .sort(
+        (a, b) =>
+          new Date(b.certificationDate).getTime() -
+          new Date(a.certificationDate).getTime(),
+      );
   }
 
   async addScorecard(

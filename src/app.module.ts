@@ -35,6 +35,7 @@ import { FirearmsModule } from './modules/firearms/firearms.module';
 import { SlaModule } from './modules/sla/sla.module';
 import { NdpaModule } from './modules/ndpa/ndpa.module';
 import { ClientCrmModule } from './modules/client-crm/client-crm.module';
+import { ClientPortalModule } from './modules/client-portal/client-portal.module';
 
 @Module({
   imports: [
@@ -63,6 +64,7 @@ import { ClientCrmModule } from './modules/client-crm/client-crm.module';
     SlaModule,
     NdpaModule,
     ClientCrmModule,
+    ClientPortalModule,
     PscSosModule,
     PscCompanyModule,
     WorkforceModule,

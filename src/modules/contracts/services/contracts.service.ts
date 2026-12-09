@@ -1,18 +1,22 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Inject,
   Injectable,
   Logger,
   NotFoundException,
   Optional,
 } from '@nestjs/common';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import * as crypto from 'crypto';
+import { CurrentUserPayload } from '../../../common/decorators/current-user.decorator';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { Contract } from '../interfaces/contract.interface';
 import {
   CreateContractDto,
   RenewContractDto,
+  RequestContractTerminationDto,
   TerminateContractDto,
 } from '../dto/create-contract.dto';
 import { BillingUnit, ContractStatus, GrantStatus, IncidentStatus } from '../../../common/enums/status.enum';
@@ -20,6 +24,7 @@ import { GRANTS_PORT, IGrantsPort } from '../../grants/interfaces/grants-port.in
 import { ServiceCatalogService } from '../../service-catalog/services/service-catalog.service';
 import { IncidentsService } from '../../incidents/services/incidents.service';
 import { AuditsService } from '../../audits/services/audits.service';
+import { NotificationEvents } from '../../notifications/events/notification-events';
 
 const LEGACY_SEED_CONTRACT_ID = 'contract-oderasafe-001';
 const LEGACY_SEED_PSC_ID = 'psc-secureforce-001';
@@ -29,6 +34,7 @@ const LEGACY_SEED_ESTATE_ID = 'estate-oderasafe';
 export class ContractsService {
   private readonly logger = new Logger(ContractsService.name);
   private contracts: Map<string, Contract> = new Map();
+  private terminationRequests: Map<string, any> = new Map();
 
   constructor(
     @Inject(GRANTS_PORT) private readonly grantsPort: IGrantsPort,
@@ -36,6 +42,7 @@ export class ContractsService {
     @Optional() private readonly serviceCatalogService?: ServiceCatalogService,
     @Optional() private readonly incidentsService?: IncidentsService,
     @Optional() private readonly auditsService?: AuditsService,
+    @Optional() private readonly eventEmitter?: EventEmitter2,
   ) {
     // Seed sample contract for OderaSafe Estate
     const defaultPscId = LEGACY_SEED_PSC_ID;
@@ -555,6 +562,105 @@ export class ContractsService {
     this.contracts.set(contractId, contract);
 
     return contract;
+  }
+
+  async requestTermination(
+    pscId: string,
+    estateId: string,
+    contractId: string,
+    actor: CurrentUserPayload,
+    dto: RequestContractTerminationDto,
+  ) {
+    const contract = await this.findById(pscId, contractId);
+    if (contract.estateId !== estateId) {
+      throw new ForbiddenException(
+        'Access denied: Contract does not belong to your estate scope',
+      );
+    }
+    if (contract.contractStatus === ContractStatus.TERMINATED) {
+      throw new BadRequestException('Contract is already terminated');
+    }
+
+    const requestId = `treq-${crypto.randomUUID()}`;
+    const preferredEndDate = dto.preferredEndDate
+      ? new Date(dto.preferredEndDate)
+      : null;
+
+    let saved: any;
+    if (await this.isDbReady()) {
+      saved = await this.prisma!.pscContractTerminationRequest.create({
+        data: {
+          id: requestId,
+          pscId,
+          contractId,
+          estateId,
+          requestedByUserId: actor.id,
+          requestedByEmail: actor.email,
+          reason: dto.reason,
+          preferredEndDate,
+          status: 'PENDING',
+        },
+      });
+    } else {
+      saved = {
+        id: requestId,
+        pscId,
+        contractId,
+        estateId,
+        requestedByUserId: actor.id,
+        requestedByEmail: actor.email,
+        reason: dto.reason,
+        preferredEndDate,
+        status: 'PENDING',
+        reviewedByUserId: null,
+        reviewedAt: null,
+        reviewNotes: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      this.terminationRequests.set(requestId, saved);
+    }
+
+    this.eventEmitter?.emit(NotificationEvents.CONTRACT_TERMINATION_REQUESTED, {
+      pscId,
+      requestId: saved.id,
+      contractId,
+      contractReference: contract.contractReference,
+      estateId,
+      requestedByUserId: actor.id,
+      requestedByEmail: actor.email,
+      reason: dto.reason,
+      preferredEndDate: preferredEndDate ?? undefined,
+    });
+
+    return saved;
+  }
+
+  async listTerminationRequests(
+    pscId: string,
+    contractId: string,
+    scopedEstateId?: string,
+  ) {
+    const contract = await this.findById(pscId, contractId);
+    if (scopedEstateId && contract.estateId !== scopedEstateId) {
+      throw new ForbiddenException(
+        'Access denied: Contract does not belong to your estate scope',
+      );
+    }
+
+    if (await this.isDbReady()) {
+      return this.prisma!.pscContractTerminationRequest.findMany({
+        where: { pscId, contractId },
+        orderBy: { createdAt: 'desc' },
+      });
+    }
+
+    return Array.from(this.terminationRequests.values())
+      .filter((r) => r.pscId === pscId && r.contractId === contractId)
+      .sort(
+        (a, b) =>
+          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+      );
   }
 }
 

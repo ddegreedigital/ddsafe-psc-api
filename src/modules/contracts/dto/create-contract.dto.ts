@@ -151,3 +151,21 @@ export class TerminateContractDto {
   @IsDateString()
   effectiveDate?: string;
 }
+
+export class RequestContractTerminationDto {
+  @ApiProperty({
+    example: 'Switching security provider at end of quarter',
+    description: 'Client reason for requesting contract termination',
+  })
+  @IsString()
+  @IsNotEmpty()
+  reason: string;
+
+  @ApiPropertyOptional({
+    example: '2026-12-31T23:59:59.000Z',
+    description: 'Preferred effective termination date',
+  })
+  @IsOptional()
+  @IsDateString()
+  preferredEndDate?: string;
+}

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import {
+  EstateAdminInvitedEvent,
   InvoiceIssuedEvent,
   InvoicePaidEvent,
   NotificationEvents,
@@ -11,6 +12,7 @@ import {
 } from '../events/notification-events';
 import { EmailService } from '../services/email.service';
 import {
+  renderEstateAdminWelcomeEmail,
   renderInvoiceIssuedEmail,
   renderInvoicePaymentReceiptEmail,
   renderPscProductActivatedEmail,
@@ -148,6 +150,32 @@ export class DomainEmailListener {
       idempotencyKey: `subscription-paid-${event.pscId}-${event.paymentReference}`,
       metadata: { reference: event.paymentReference },
       tags: [{ name: 'category', value: 'subscription_receipt' }],
+    });
+  }
+
+  @OnEvent(NotificationEvents.ESTATE_ADMIN_INVITED, { async: true })
+  async handleEstateAdminInvited(
+    event: EstateAdminInvitedEvent,
+  ): Promise<void> {
+    const rendered = renderEstateAdminWelcomeEmail({
+      fullName: event.fullName,
+      pscCompanyName: event.pscCompanyName || event.pscId,
+      estateId: event.estateId,
+      frontendUrl: this.emailService.getFrontendUrl(),
+    });
+
+    await this.emailService.sendTemplatedEmail({
+      pscId: event.pscId,
+      to: event.email,
+      templateKey: 'ESTATE_ADMIN_WELCOME',
+      rendered,
+      idempotencyKey: `estate-admin-welcome-${event.userId}`,
+      metadata: {
+        userId: event.userId,
+        estateId: event.estateId,
+        onboardingState: event.onboardingState,
+      },
+      tags: [{ name: 'category', value: 'client_onboarding' }],
     });
   }
 }
