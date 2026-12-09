@@ -85,14 +85,14 @@ describe('PscCompanyService - Automatic Verification on Registration', () => {
     );
   });
 
-  it('automatically verifies CAC via QoreID and NSCDC licence on valid registration', async () => {
+  it('automatically verifies CAC via QoreID and sets NSCDC licence to PENDING manual review on valid registration', async () => {
     const company = await service.register(baseDto());
 
     expect(company.verificationStatus).toBe(PscVerificationStatus.VERIFIED);
     expect(company.verificationProvider).toBe('QoreId');
     expect(company.verificationProviderRef).toMatch(/^QORE-CAC-/);
     expect(company.cacVerification?.status).toBe('VERIFIED');
-    expect(company.nscdcVerificationStatus).toBe('VERIFIED');
+    expect(company.nscdcVerificationStatus).toBe('PENDING');
     expect(company.adminUser).toBeDefined();
     expect((company.adminUser as { email: string }).email).toBe('tunde@sentinel.ng');
     expect(company.identityOnboarding).toBeDefined();
@@ -117,7 +117,7 @@ describe('PscCompanyService - Automatic Verification on Registration', () => {
     expect(company.verificationStatus).toBe(PscVerificationStatus.REJECTED);
     expect(company.cacVerification?.status).toBe('REJECTED');
     expect(company.cacVerification?.rejectionReason).toBeDefined();
-    expect(company.nscdcVerificationStatus).toBe('VERIFIED');
+    expect(company.nscdcVerificationStatus).toBe('PENDING');
     expect(estateSyncService.enqueueCompanySync).toHaveBeenCalledTimes(1);
   });
 
@@ -137,7 +137,7 @@ describe('PscCompanyService - Automatic Verification on Registration', () => {
     expect(company.verificationStatus).toBe(
       PscVerificationStatus.PENDING_VERIFICATION,
     );
-    expect(company.nscdcVerificationStatus).toBe('VERIFIED');
+    expect(company.nscdcVerificationStatus).toBe('PENDING');
     expect(company.adminUser).toBeDefined();
     expect(estateSyncService.enqueueCompanySync).toHaveBeenCalledTimes(1);
 
@@ -257,7 +257,7 @@ describe('PscCompanyService - Automatic Verification on Registration', () => {
 
     expect(company.verificationStatus).toBe(PscVerificationStatus.VERIFIED);
     expect(company.cacVerification?.status).toBe('VERIFIED');
-    expect(company.nscdcVerificationStatus).toBe('VERIFIED');
+    expect(company.nscdcVerificationStatus).toBe('PENDING');
     expect(company.adminUser).toBeDefined();
     expect((company.adminUser as { email: string }).email).toBe(
       'db-admin@sentinel.ng',
@@ -270,5 +270,31 @@ describe('PscCompanyService - Automatic Verification on Registration', () => {
         .verificationStatus,
     ).toBe('VERIFIED');
     expect(getPersistedCompany()?.verificationStatus).toBe('VERIFIED');
+  });
+
+  it('allows D-Degree Admin to manually approve or reject NSCDC licence after validation', async () => {
+    const company = await service.register(
+      baseDto({
+        companyRegistrationNumber: 'RC-4455667',
+        businessEmail: 'nscdc-review@sentinel.ng',
+        adminEmail: 'nscdc-review-admin@sentinel.ng',
+      }),
+    );
+    expect(company.nscdcVerificationStatus).toBe('PENDING');
+
+    const approved = await service.reviewNscdcLicence(company.id, 'VERIFIED');
+    expect(approved.nscdcVerificationStatus).toBe('VERIFIED');
+    expect(approved.verifiedAt).toBeInstanceOf(Date);
+
+    const updated = await service.findById(company.id);
+    expect(updated.nscdcVerificationStatus).toBe('VERIFIED');
+
+    const rejected = await service.reviewNscdcLicence(
+      company.id,
+      'REJECTED',
+      'Licence number not found in NSCDC register',
+    );
+    expect(rejected.nscdcVerificationStatus).toBe('REJECTED');
+    expect(rejected.reason).toBe('Licence number not found in NSCDC register');
   });
 });

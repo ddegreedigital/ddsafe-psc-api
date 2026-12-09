@@ -65,7 +65,7 @@ export class QoreIdService {
       .get<string>('QOREID_WEBHOOK_SECRET')
       ?.trim();
 
-    if (this.nodeEnv === 'production') {
+    if (this.nodeEnv !== 'test') {
       if (
         !configuredClientId ||
         !configuredClientSecret ||
@@ -73,13 +73,13 @@ export class QoreIdService {
         configuredClientSecret.startsWith('qoreid_test_mock')
       ) {
         throw new Error(
-          'QOREID_CLIENT_ID and QOREID_CLIENT_SECRET must be configured with non-mock credentials in production.',
+          'QOREID_CLIENT_ID and QOREID_CLIENT_SECRET must be configured with real (sandbox or live) non-mock credentials in non-test environments.',
         );
       }
 
       if (configuredWebhookSecret?.startsWith('qoreid_test_mock')) {
         throw new Error(
-          'QOREID_WEBHOOK_SECRET must not be a mock secret in production.',
+          'QOREID_WEBHOOK_SECRET must not be a mock secret in non-test environments.',
         );
       }
     }
@@ -99,17 +99,7 @@ export class QoreIdService {
   }
 
   get isMockMode(): boolean {
-    if (this.nodeEnv === 'production') {
-      return false;
-    }
-
-    return (
-      !this.clientId ||
-      !this.clientSecret ||
-      this.clientId.startsWith('qoreid_test_mock') ||
-      this.clientSecret.startsWith('qoreid_test_mock') ||
-      this.nodeEnv === 'test'
-    );
+    return this.nodeEnv === 'test';
   }
 
   /**

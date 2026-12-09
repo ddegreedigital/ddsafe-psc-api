@@ -76,6 +76,28 @@ export class AdminController {
     );
   }
 
+  @Patch(':id/verify-nscdc')
+  @ApiOperation({
+    summary: 'Manual NSCDC Licence Verification Review (D-Degree Admin)',
+    description:
+      'Manually approves (VERIFIED) or rejects (REJECTED) a PSC NSCDC operating licence after compliance review. Requires D_DEGREE_INTERNAL_ADMIN role.',
+  })
+  async reviewNscdcVerification(
+    @Param('id') pscId: string,
+    @Body('status') status: 'VERIFIED' | 'REJECTED',
+    @Body('reason') reason?: string,
+  ) {
+    const result = await this.pscCompanyService.reviewNscdcLicence(
+      pscId,
+      status,
+      reason,
+    );
+    return new ApiResponseDto(
+      result,
+      `PSC NSCDC licence verification status updated to ${result.nscdcVerificationStatus}`,
+    );
+  }
+
   @Patch(':id/suspend')
   @ApiOperation({
     summary: 'Suspend / Unsuspend PSC Company (D-Degree Admin)',
