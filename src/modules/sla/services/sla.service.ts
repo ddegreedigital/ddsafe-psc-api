@@ -105,6 +105,27 @@ export class SlaService {
     };
   }
 
+  private buildDefaultPolicy(contract: Contract): SlaPolicyRecord {
+    const id = `sla-${crypto.randomUUID().slice(0, 10)}`;
+    const now = new Date();
+    const sla = contract.serviceLevelAgreements || ({} as any);
+    return {
+      id,
+      pscId: contract.pscId,
+      contractId: contract.id,
+      estateId: contract.estateId,
+      minAttendanceRatePercent: Number(sla.minAttendanceRatePercent ?? 98.0),
+      incidentResponseTimeMinutes: Number(
+        sla.incidentResponseTimeMinutes ?? 5,
+      ),
+      patrolCoveragePercent: Number(sla.patrolCoveragePercent ?? 95.0),
+      maxReliefDispatchMinutes: 60,
+      penaltyRatePercent: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
   private async ensurePolicyForContract(
     contract: Contract,
   ): Promise<SlaPolicyRecord> {
@@ -123,32 +144,14 @@ export class SlaService {
       }
     }
 
-    const id = `sla-${crypto.randomUUID().slice(0, 10)}`;
-    const now = new Date();
-    const sla = contract.serviceLevelAgreements || ({} as any);
-    const hydrated: SlaPolicyRecord = {
-      id,
-      pscId: contract.pscId,
-      contractId: contract.id,
-      estateId: contract.estateId,
-      minAttendanceRatePercent: Number(sla.minAttendanceRatePercent ?? 98.0),
-      incidentResponseTimeMinutes: Number(
-        sla.incidentResponseTimeMinutes ?? 5,
-      ),
-      patrolCoveragePercent: Number(sla.patrolCoveragePercent ?? 95.0),
-      maxReliefDispatchMinutes: 60,
-      penaltyRatePercent: 0,
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    this.policies.set(id, hydrated);
+    const hydrated = this.buildDefaultPolicy(contract);
+    this.policies.set(hydrated.id, hydrated);
 
     if (this.prisma?.isDbConnected) {
       await this.prisma.pscSlaPolicy
         .create({
           data: {
-            id,
+            id: hydrated.id,
             pscId: hydrated.pscId,
             contractId: hydrated.contractId,
             estateId: hydrated.estateId,
@@ -175,13 +178,77 @@ export class SlaService {
           params.pscId || 'psc-secureforce-001',
         );
 
-    const results: SlaPolicyRecord[] = [];
-    for (const c of contracts) {
-      if (params.pscId && c.pscId !== params.pscId) continue;
-      if (params.estateId && c.estateId !== params.estateId) continue;
-      results.push(await this.ensurePolicyForContract(c));
+    const matchingContracts = contracts.filter((c) => {
+      if (params.pscId && c.pscId !== params.pscId) return false;
+      if (params.estateId && c.estateId !== params.estateId) return false;
+      return true;
+    });
+
+    if (matchingContracts.length === 0) {
+      return [];
     }
-    return results;
+
+    const policyByContractId = new Map<string, SlaPolicyRecord>();
+    const uncachedContractIds: string[] = [];
+
+    for (const c of matchingContracts) {
+      let memPolicy: SlaPolicyRecord | undefined;
+      for (const p of this.policies.values()) {
+        if (p.contractId === c.id) {
+          memPolicy = p;
+          break;
+        }
+      }
+      if (memPolicy) {
+        policyByContractId.set(c.id, memPolicy);
+      } else {
+        uncachedContractIds.push(c.id);
+      }
+    }
+
+    if (uncachedContractIds.length > 0 && this.prisma?.isDbConnected) {
+      const existingRows = await this.prisma.pscSlaPolicy
+        .findMany({
+          where: { contractId: { in: uncachedContractIds } },
+        })
+        .catch(() => []);
+      for (const row of existingRows) {
+        const mapped = this.mapPolicyFromDb(row);
+        this.policies.set(mapped.id, mapped);
+        policyByContractId.set(mapped.contractId, mapped);
+      }
+    }
+
+    const missingToInsert: SlaPolicyRecord[] = [];
+    for (const c of matchingContracts) {
+      if (!policyByContractId.has(c.id)) {
+        const hydrated = this.buildDefaultPolicy(c);
+        this.policies.set(hydrated.id, hydrated);
+        policyByContractId.set(c.id, hydrated);
+        missingToInsert.push(hydrated);
+      }
+    }
+
+    if (missingToInsert.length > 0 && this.prisma?.isDbConnected) {
+      await this.prisma.pscSlaPolicy
+        .createMany({
+          data: missingToInsert.map((hydrated) => ({
+            id: hydrated.id,
+            pscId: hydrated.pscId,
+            contractId: hydrated.contractId,
+            estateId: hydrated.estateId,
+            minAttendanceRatePercent: hydrated.minAttendanceRatePercent,
+            incidentResponseTimeMinutes: hydrated.incidentResponseTimeMinutes,
+            patrolCoveragePercent: hydrated.patrolCoveragePercent,
+            maxReliefDispatchMinutes: hydrated.maxReliefDispatchMinutes,
+            penaltyRatePercent: hydrated.penaltyRatePercent,
+          })),
+          skipDuplicates: true,
+        })
+        .catch(() => {});
+    }
+
+    return matchingContracts.map((c) => policyByContractId.get(c.id)!);
   }
 
   async getPolicyForContract(params: {
@@ -208,16 +275,17 @@ export class SlaService {
       );
     }
 
-    const policy = await this.ensurePolicyForContract(contract);
-    const audits = this.auditsService
-      ? await this.auditsService.listAudits(contract.pscId, contract.estateId)
-      : [];
+    const [policy, audits, breaches] = await Promise.all([
+      this.ensurePolicyForContract(contract),
+      this.auditsService
+        ? this.auditsService.listAudits(contract.pscId, contract.estateId)
+        : Promise.resolve([]),
+      this.listBreaches({
+        pscId: contract.pscId,
+        contractId: contract.id,
+      }),
+    ]);
     const latestAudit = audits[0];
-
-    const breaches = await this.listBreaches({
-      pscId: contract.pscId,
-      contractId: contract.id,
-    });
 
     const liveCompliance = {
       latestAttendanceRatePercent: latestAudit?.attendanceScorePercent ?? 100,
@@ -340,12 +408,23 @@ export class SlaService {
   }): Promise<SlaBreachRecord[]> {
     const merged = new Map<string, SlaBreachRecord>();
     if (this.prisma?.isDbConnected) {
+      const where: Record<string, any> = {};
+      if (filters.pscId) where.pscId = filters.pscId;
+      if (filters.estateId) where.estateId = filters.estateId;
+      if (filters.contractId) where.contractId = filters.contractId;
+      if (filters.metricType) where.metricType = filters.metricType;
+      if (filters.severity) where.severity = filters.severity;
+      if (filters.status) where.status = filters.status;
+      if (filters.from || filters.to) {
+        where.occurredAt = {
+          ...(filters.from ? { gte: new Date(filters.from) } : {}),
+          ...(filters.to ? { lte: new Date(filters.to) } : {}),
+        };
+      }
+
       const rows = await this.prisma.pscSlaBreach
         .findMany({
-          where: {
-            ...(filters.pscId ? { pscId: filters.pscId } : {}),
-            ...(filters.estateId ? { estateId: filters.estateId } : {}),
-          },
+          where,
           orderBy: { occurredAt: 'desc' },
         })
         .catch(() => []);
@@ -356,31 +435,22 @@ export class SlaService {
       }
     }
 
+    const fromDate = filters.from ? new Date(filters.from) : undefined;
+    const toDate = filters.to ? new Date(filters.to) : undefined;
     for (const b of this.breaches.values()) {
+      if (merged.has(b.id)) continue;
       if (filters.pscId && b.pscId !== filters.pscId) continue;
       if (filters.estateId && b.estateId !== filters.estateId) continue;
-      if (!merged.has(b.id)) merged.set(b.id, b);
+      if (filters.contractId && b.contractId !== filters.contractId) continue;
+      if (filters.metricType && b.metricType !== filters.metricType) continue;
+      if (filters.severity && b.severity !== filters.severity) continue;
+      if (filters.status && b.status !== filters.status) continue;
+      if (fromDate && new Date(b.occurredAt) < fromDate) continue;
+      if (toDate && new Date(b.occurredAt) > toDate) continue;
+      merged.set(b.id, b);
     }
 
-    let items = Array.from(merged.values());
-    if (filters.contractId)
-      items = items.filter((b) => b.contractId === filters.contractId);
-    if (filters.metricType)
-      items = items.filter((b) => b.metricType === filters.metricType);
-    if (filters.severity)
-      items = items.filter((b) => b.severity === filters.severity);
-    if (filters.status)
-      items = items.filter((b) => b.status === filters.status);
-    if (filters.from) {
-      const fDate = new Date(filters.from);
-      items = items.filter((b) => new Date(b.occurredAt) >= fDate);
-    }
-    if (filters.to) {
-      const tDate = new Date(filters.to);
-      items = items.filter((b) => new Date(b.occurredAt) <= tDate);
-    }
-
-    return items.sort(
+    return Array.from(merged.values()).sort(
       (a, b) =>
         new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime(),
     );
@@ -440,14 +510,24 @@ export class SlaService {
   }
 
   async evaluateBreaches(pscId: string) {
-    const policies = await this.listPolicies({ pscId });
+    const [policies, allAudits] = await Promise.all([
+      this.listPolicies({ pscId }),
+      this.auditsService
+        ? this.auditsService.listAudits(pscId)
+        : Promise.resolve([]),
+    ]);
+
+    const latestAuditByEstate = new Map<string, (typeof allAudits)[number]>();
+    for (const audit of allAudits) {
+      if (!latestAuditByEstate.has(audit.estateId)) {
+        latestAuditByEstate.set(audit.estateId, audit);
+      }
+    }
+
     const created: SlaBreachRecord[] = [];
 
     for (const policy of policies) {
-      const audits = this.auditsService
-        ? await this.auditsService.listAudits(pscId, policy.estateId)
-        : [];
-      const latest = audits[0];
+      const latest = latestAuditByEstate.get(policy.estateId);
       if (!latest) continue;
 
       if (latest.attendanceScorePercent < policy.minAttendanceRatePercent) {

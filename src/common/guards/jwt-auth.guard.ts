@@ -124,9 +124,10 @@ export class JwtAuthGuard implements CanActivate {
       'access',
       this.identityClient.allowedGuardAudiences,
     );
-    await this.authService.assertTokenNotRevoked(token, payload);
-    const currentUser =
-      await this.authService.resolvePrincipalFromPayload(payload);
+    const currentUser = await this.authService.authenticateTokenPayload(
+      token,
+      payload,
+    );
 
     request.user = currentUser;
 

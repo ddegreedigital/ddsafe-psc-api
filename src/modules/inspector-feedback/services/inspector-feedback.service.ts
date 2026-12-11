@@ -102,17 +102,52 @@ export class InspectorFeedbackService {
       limit?: number;
     } = {},
   ) {
-    const merged = new Map<string, InspectorFeedbackRecord>();
+    const page = filters.page || 1;
+    const limit = filters.limit || 20;
+
     if (this.prisma?.isDbConnected) {
-      const rows = await this.prisma.pscInspectorFeedback
-        .findMany({ where: { pscId }, orderBy: { visitDate: 'desc' } })
-        .catch(() => []);
-      for (const r of rows) {
-        const m = this.mapFromDb(r);
-        merged.set(m.id, m);
-        this.items.set(m.id, m);
+      const where: Record<string, any> = { pscId };
+      if (filters.estateId) where.estateId = filters.estateId;
+      if (filters.siteId) where.siteId = filters.siteId;
+      if (filters.inspectorId) where.inspectorId = filters.inspectorId;
+      if (filters.guardId) where.guardId = filters.guardId;
+      if (filters.status) where.status = filters.status;
+      if (filters.requiresFollowUp !== undefined) {
+        where.requiresFollowUp = filters.requiresFollowUp;
+      }
+      if (filters.from || filters.to) {
+        where.visitDate = {
+          ...(filters.from ? { gte: new Date(filters.from) } : {}),
+          ...(filters.to ? { lte: new Date(filters.to) } : {}),
+        };
+      }
+
+      const [rows, total] = await Promise.all([
+        this.prisma.pscInspectorFeedback
+          .findMany({
+            where,
+            orderBy: { visitDate: 'desc' },
+            skip: (page - 1) * limit,
+            take: limit,
+          })
+          .catch(() => null),
+        this.prisma.pscInspectorFeedback.count({ where }).catch(() => null),
+      ]);
+
+      if (rows !== null && total !== null) {
+        const items = rows.map((r) => {
+          const m = this.mapFromDb(r);
+          this.items.set(m.id, m);
+          return m;
+        });
+        return {
+          items,
+          meta: { total, page, limit },
+        };
       }
     }
+
+    const merged = new Map<string, InspectorFeedbackRecord>();
     for (const item of this.items.values()) {
       if (item.pscId === pscId && !merged.has(item.id)) {
         merged.set(item.id, item);
@@ -148,8 +183,6 @@ export class InspectorFeedbackService {
     );
 
     const total = list.length;
-    const page = filters.page || 1;
-    const limit = filters.limit || 20;
     return {
       items: list.slice((page - 1) * limit, page * limit),
       meta: { total, page, limit },

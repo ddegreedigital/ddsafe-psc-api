@@ -31,10 +31,11 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
           'postgresql://postgres:postgres@localhost:5432/ddsafe_hub?schema=public';
         const pool = new Pool({
           connectionString: dbUrl,
-          max: 10,
+          max: Number(process.env.DB_POOL_MAX || 10),
           idleTimeoutMillis: 30_000,
           connectionTimeoutMillis: 15_000,
           keepAlive: true,
+          keepAliveInitialDelayMillis: 10_000,
         });
         pool.on('error', (err: Error) => {
           this.logger.warn(`PostgreSQL pool idle client error: ${err.message}`);

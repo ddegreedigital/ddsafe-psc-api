@@ -306,18 +306,17 @@ export class PayrollService {
       );
     }
 
-    const allGuards = await this.workforceService.listAllGuards(pscId);
-    const activeGuards = allGuards.filter(
-      (g) => g.employmentStatus !== EmploymentStatus.TERMINATED,
-    );
-
-    const [approvedOvertime, unpaidLeavesByGuard] = await Promise.all([
+    const [allGuards, approvedOvertime, unpaidLeavesByGuard] = await Promise.all([
+      this.workforceService.listAllGuards(pscId),
       this.overtimeService.getApprovedUnattachedOvertimeForPeriod(
         pscId,
         run.period,
       ),
       this.leavesService.getUnpaidLeaveDaysByGuardForPeriod(pscId, run.period),
     ]);
+    const activeGuards = allGuards.filter(
+      (g) => g.employmentStatus !== EmploymentStatus.TERMINATED,
+    );
 
     const adjustmentsByGuard = new Map<string, GuardPayrollAdjustmentDto>();
     for (const adj of dto.adjustments || []) {
@@ -549,8 +548,11 @@ export class PayrollService {
   async getPayslipsForRun(
     pscId: string,
     runId: string,
+    skipHeaderCheck = false,
   ): Promise<PayslipRecord[]> {
-    await this.findRunHeader(pscId, runId);
+    if (!skipHeaderCheck) {
+      await this.findRunHeader(pscId, runId);
+    }
     const merged = new Map<string, PayslipRecord>();
 
     if (this.prisma?.isDbConnected) {
@@ -578,8 +580,10 @@ export class PayrollService {
   }
 
   async getRunDetail(pscId: string, runId: string) {
-    const run = await this.findRunHeader(pscId, runId);
-    const payslips = await this.getPayslipsForRun(pscId, runId);
+    const [run, payslips] = await Promise.all([
+      this.findRunHeader(pscId, runId),
+      this.getPayslipsForRun(pscId, runId, true),
+    ]);
     return {
       ...run,
       payslips,
@@ -690,25 +694,24 @@ export class PayrollService {
       generatedLedgers.push(penLedger);
     }
 
-    if (this.prisma?.isDbConnected) {
-      for (const l of generatedLedgers) {
-        await this.prisma.pscStatutoryLedgerEntry
-          .create({
-            data: {
-              id: l.id,
-              pscId: l.pscId,
-              payrollRunId: l.payrollRunId,
-              period: l.period,
-              ledgerType: l.ledgerType,
-              authorityOrPfaName: l.authorityOrPfaName,
-              employeeAmount: l.employeeAmount,
-              employerAmount: l.employerAmount,
-              totalAmount: l.totalAmount,
-              remittanceStatus: l.remittanceStatus,
-            },
-          })
-          .catch(() => {});
-      }
+    if (this.prisma?.isDbConnected && generatedLedgers.length > 0) {
+      await this.prisma.pscStatutoryLedgerEntry
+        .createMany({
+          data: generatedLedgers.map((l) => ({
+            id: l.id,
+            pscId: l.pscId,
+            payrollRunId: l.payrollRunId,
+            period: l.period,
+            ledgerType: l.ledgerType,
+            authorityOrPfaName: l.authorityOrPfaName,
+            employeeAmount: l.employeeAmount,
+            employerAmount: l.employerAmount,
+            totalAmount: l.totalAmount,
+            remittanceStatus: l.remittanceStatus,
+          })),
+          skipDuplicates: true,
+        })
+        .catch(() => {});
     }
 
     const updatedRun: PayrollRunRecord = {

@@ -4,16 +4,48 @@ import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { httpCompressionMiddleware } from './common/middleware/compression.middleware';
 
 async function bootstrap() {
   const logger = new Logger('Bootstrap');
   const nodeEnv = (process.env.NODE_ENV || 'development').toLowerCase();
   const isProd = nodeEnv === 'production';
+  const slowRequestThresholdMs = Number(
+    process.env.SLOW_REQUEST_THRESHOLD_MS || 1000,
+  );
 
   const app = await NestFactory.create(AppModule, { rawBody: true });
 
   // Disable Express fingerprint header
   app.getHttpAdapter().getInstance().disable('x-powered-by');
+
+  // Lightweight response-timing & slow-request warning middleware
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const startNs = process.hrtime.bigint();
+    const originalWriteHead = res.writeHead.bind(res);
+    res.writeHead = ((...args: any[]) => {
+      if (!res.headersSent) {
+        const durMs = Number(process.hrtime.bigint() - startNs) / 1_000_000;
+        res.setHeader('Server-Timing', `total;dur=${durMs.toFixed(1)}`);
+      }
+      return (originalWriteHead as any)(...args);
+    }) as Response['writeHead'];
+
+    res.on('finish', () => {
+      const durMs = Number(process.hrtime.bigint() - startNs) / 1_000_000;
+      if (durMs > slowRequestThresholdMs) {
+        logger.warn(
+          `Slow request ${req.method} ${req.originalUrl || req.url} took ${durMs.toFixed(1)}ms (status ${res.statusCode})`,
+        );
+      }
+    });
+    next();
+  });
+
+  // Optional HTTP response compression (opt-in when not already handled by edge/CDN proxy)
+  if (process.env.ENABLE_HTTP_COMPRESSION === 'true') {
+    app.use(httpCompressionMiddleware);
+  }
 
   // Lightweight security headers middleware
   app.use((_req: Request, res: Response, next: NextFunction) => {

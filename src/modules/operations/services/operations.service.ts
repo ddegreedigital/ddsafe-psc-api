@@ -49,42 +49,166 @@ export class OperationsService {
         new Date(g.expiresAt) > now,
     );
 
-    const results: CrossEstateLiveStatus[] = [];
+    if (authorizedGrants.length === 0) {
+      return [];
+    }
 
-    for (const g of authorizedGrants) {
+    const estateIds = Array.from(
+      new Set(authorizedGrants.map((g) => g.estateId)),
+    );
+    const guardEstateIds = authorizedGrants
+      .filter((g) => g.scopes.includes(GrantScope.GUARDS))
+      .map((g) => g.estateId);
+    const patrolEstateIds = authorizedGrants
+      .filter((g) => g.scopes.includes(GrantScope.PATROL))
+      .map((g) => g.estateId);
+    const incidentEstateIds = authorizedGrants
+      .filter(
+        (g) =>
+          g.scopes.includes(GrantScope.INCIDENTS) ||
+          g.scopes.includes(GrantScope.SOS_LOCATION),
+      )
+      .map((g) => g.estateId);
+
+    const dbReady = Boolean(this.prisma?.isDbConnected);
+
+    const [
+      estates,
+      rosterShifts,
+      shiftCountsGrouped,
+      patrolAlertCountsGrouped,
+      serviceEvents,
+      dbIncidents,
+    ] = await Promise.all([
+      dbReady
+        ? this.prisma!.estate
+            .findMany({
+              where: { id: { in: estateIds } },
+              select: { id: true, name: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      guardEstateIds.length > 0 && this.rosterService
+        ? this.rosterService.listAssignments(pscId, {})
+        : Promise.resolve(null),
+      guardEstateIds.length > 0 && !this.rosterService && dbReady
+        ? this.prisma!.pscRosterShift
+            .groupBy({
+              by: ['estateId', 'shiftStatus'],
+              where: {
+                pscId,
+                estateId: { in: guardEstateIds },
+                shiftStatus: { notIn: ['CANCELLED', 'REPLACED'] },
+              },
+              _count: { _all: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      patrolEstateIds.length > 0 && dbReady
+        ? this.prisma!.patrolAlert
+            .groupBy({
+              by: ['estateId'],
+              where: { estateId: { in: patrolEstateIds }, resolved: false },
+              _count: { _all: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+      incidentEstateIds.length > 0 && this.incidentsService
+        ? this.incidentsService.listIncidents(pscId)
+        : Promise.resolve(null),
+      incidentEstateIds.length > 0 && !this.incidentsService && dbReady
+        ? this.prisma!.pscIncidentDispatch
+            .findMany({
+              where: {
+                pscId,
+                estateId: { in: incidentEstateIds },
+                status: { not: 'RESOLVED' },
+              },
+              orderBy: { createdAt: 'desc' },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const estateNameById = new Map<string, string>();
+    for (const est of estates) {
+      if (est.name) {
+        estateNameById.set(est.id, est.name);
+      }
+    }
+
+    const shiftsByEstate = new Map<string, NonNullable<typeof rosterShifts>>();
+    if (rosterShifts) {
+      for (const s of rosterShifts) {
+        const bucket = shiftsByEstate.get(s.estateId);
+        if (bucket) bucket.push(s);
+        else shiftsByEstate.set(s.estateId, [s]);
+      }
+    }
+
+    const shiftCountsByEstate = new Map<
+      string,
+      { active: number; checkedIn: number }
+    >();
+    for (const row of shiftCountsGrouped) {
+      const cur = shiftCountsByEstate.get(row.estateId) || {
+        active: 0,
+        checkedIn: 0,
+      };
+      const count = row._count._all;
+      cur.active += count;
+      if (row.shiftStatus === 'ONGOING' || row.shiftStatus === 'COMPLETED') {
+        cur.checkedIn += count;
+      }
+      shiftCountsByEstate.set(row.estateId, cur);
+    }
+
+    const missedCheckpointsByEstate = new Map<string, number>();
+    for (const row of patrolAlertCountsGrouped) {
+      missedCheckpointsByEstate.set(row.estateId, row._count._all);
+    }
+
+    const serviceEventsByEstate = new Map<
+      string,
+      NonNullable<typeof serviceEvents>
+    >();
+    if (serviceEvents) {
+      for (const ev of serviceEvents) {
+        const bucket = serviceEventsByEstate.get(ev.estateId);
+        if (bucket) bucket.push(ev);
+        else serviceEventsByEstate.set(ev.estateId, [ev]);
+      }
+    }
+
+    const dbIncidentsByEstate = new Map<
+      string,
+      Array<(typeof dbIncidents)[number]>
+    >();
+    for (const inc of dbIncidents) {
+      const bucket = dbIncidentsByEstate.get(inc.estateId);
+      if (bucket) bucket.push(inc);
+      else dbIncidentsByEstate.set(inc.estateId, [inc]);
+    }
+
+    return authorizedGrants.map((g) => {
       const canReadGuards = g.scopes.includes(GrantScope.GUARDS);
       const canReadPatrol = g.scopes.includes(GrantScope.PATROL);
       const canReadIncidents = g.scopes.includes(GrantScope.INCIDENTS);
       const canReadSos = g.scopes.includes(GrantScope.SOS_LOCATION);
 
-      let estateName =
-        g.estateId === 'estate-oderasafe'
+      const estateName =
+        estateNameById.get(g.estateId) ||
+        (g.estateId === 'estate-oderasafe'
           ? 'OderaSafe Estate'
-          : `Estate ${g.estateId}`;
-      if (this.prisma?.isDbConnected) {
-        try {
-          const estate = await this.prisma.estate.findUnique({
-            where: { id: g.estateId },
-            select: { name: true },
-          });
-          if (estate?.name) {
-            estateName = estate.name;
-          }
-        } catch {
-          // Fallback to default label
-        }
-      }
+          : `Estate ${g.estateId}`);
 
       let activeShiftsCount = 0;
       let guardsCheckedInCount = 0;
       let lateArrivalsCount = 0;
       let noShowCount = 0;
-      let missedCheckpointsCount = 0;
 
       if (canReadGuards && this.rosterService) {
-        const shifts = await this.rosterService.listAssignments(pscId, {
-          estateId: g.estateId,
-        });
+        const shifts = shiftsByEstate.get(g.estateId) || [];
         const liveShifts = shifts.filter(
           (s) => s.assignmentStatus !== AssignmentStatus.REPLACED,
         );
@@ -101,36 +225,15 @@ export class OperationsService {
         noShowCount = liveShifts.filter(
           (s) => s.assignmentStatus === AssignmentStatus.NO_SHOW,
         ).length;
-      } else if (canReadGuards && this.prisma?.isDbConnected) {
-        try {
-          activeShiftsCount = await this.prisma.pscRosterShift.count({
-            where: {
-              pscId,
-              estateId: g.estateId,
-              shiftStatus: { notIn: ['CANCELLED', 'REPLACED'] },
-            },
-          });
-          guardsCheckedInCount = await this.prisma.pscRosterShift.count({
-            where: {
-              pscId,
-              estateId: g.estateId,
-              shiftStatus: { in: ['ONGOING', 'COMPLETED'] },
-            },
-          });
-        } catch {
-          // Fallback
-        }
+      } else if (canReadGuards) {
+        const counts = shiftCountsByEstate.get(g.estateId);
+        activeShiftsCount = counts?.active ?? 0;
+        guardsCheckedInCount = counts?.checkedIn ?? 0;
       }
 
-      if (canReadPatrol && this.prisma?.isDbConnected) {
-        try {
-          missedCheckpointsCount = await this.prisma.patrolAlert.count({
-            where: { estateId: g.estateId, resolved: false },
-          });
-        } catch {
-          // Fallback to 0
-        }
-      }
+      const missedCheckpointsCount = canReadPatrol
+        ? missedCheckpointsByEstate.get(g.estateId) ?? 0
+        : 0;
 
       let activeIncidents: Array<{
         id: string;
@@ -146,10 +249,7 @@ export class OperationsService {
       }> = [];
 
       if ((canReadIncidents || canReadSos) && this.incidentsService) {
-        const allEvents = await this.incidentsService.listIncidents(
-          pscId,
-          g.estateId,
-        );
+        const allEvents = serviceEventsByEstate.get(g.estateId) || [];
         if (canReadIncidents) {
           activeIncidents = allEvents
             .filter((i) => !i.isSos && i.status !== IncidentStatus.RESOLVED)
@@ -170,44 +270,31 @@ export class OperationsService {
               triggeredAt: i.createdAt,
             }));
         }
-      } else if ((canReadIncidents || canReadSos) && this.prisma?.isDbConnected) {
-        try {
-          const dbIncidents = await this.prisma.pscIncidentDispatch.findMany({
-            where: {
-              pscId,
-              estateId: g.estateId,
-              status: { not: 'RESOLVED' },
-            },
-            orderBy: { createdAt: 'desc' },
-          });
-
-          if (canReadIncidents) {
-            activeIncidents = dbIncidents
-              .filter((i) => !i.isSos)
-              .map((i) => ({
-                id: i.id,
-                title: i.dispatchNotes || 'Reported Incident',
-                severity: i.severity,
-                reportedAt: i.createdAt,
-              }));
-          }
-
-          if (canReadSos) {
-            activeSos = dbIncidents
-              .filter((i) => i.isSos)
-              .map((i) => ({
-                id: i.id,
-                guardName: `Guard ${i.guardId}`,
-                locationDescription: i.locationDescription || 'Perimeter',
-                triggeredAt: i.createdAt,
-              }));
-          }
-        } catch {
-          // Fallback
+      } else if (canReadIncidents || canReadSos) {
+        const estateDbIncidents = dbIncidentsByEstate.get(g.estateId) || [];
+        if (canReadIncidents) {
+          activeIncidents = estateDbIncidents
+            .filter((i) => !i.isSos)
+            .map((i) => ({
+              id: i.id,
+              title: i.dispatchNotes || 'Reported Incident',
+              severity: i.severity,
+              reportedAt: i.createdAt,
+            }));
+        }
+        if (canReadSos) {
+          activeSos = estateDbIncidents
+            .filter((i) => i.isSos)
+            .map((i) => ({
+              id: i.id,
+              guardName: `Guard ${i.guardId}`,
+              locationDescription: i.locationDescription || 'Perimeter',
+              triggeredAt: i.createdAt,
+            }));
         }
       }
 
-      results.push({
+      return {
         estateId: g.estateId,
         estateName,
         permittedScopes: g.scopes,
@@ -218,9 +305,7 @@ export class OperationsService {
         missedCheckpointsCount,
         activeIncidents,
         activeSos,
-      });
-    }
-
-    return results;
+      };
+    });
   }
 }

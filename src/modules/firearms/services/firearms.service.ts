@@ -196,8 +196,14 @@ export class FirearmsService {
     const merged = new Map<string, FirearmRecord>();
     if (this.prisma?.isDbConnected) {
       try {
+        const where: Record<string, any> = { pscId };
+        if (filters?.status) where.status = filters.status;
+        if (filters?.weaponType) where.weaponType = filters.weaponType;
+        if (filters?.armoryLocation) {
+          where.armoryLocation = filters.armoryLocation;
+        }
         const rows = await this.prisma.pscFirearm.findMany({
-          where: { pscId },
+          where,
           orderBy: { createdAt: 'desc' },
         });
         for (const r of rows) {
@@ -209,34 +215,53 @@ export class FirearmsService {
         // Fallback
       }
     }
+
     for (const f of this.firearms.values()) {
-      if (f.pscId === pscId && !merged.has(f.id)) {
-        merged.set(f.id, f);
+      if (f.pscId !== pscId || merged.has(f.id)) continue;
+      if (filters?.status && f.status !== filters.status) continue;
+      if (filters?.weaponType && f.weaponType !== filters.weaponType) continue;
+      if (
+        filters?.armoryLocation &&
+        f.armoryLocation !== filters.armoryLocation
+      ) {
+        continue;
       }
+      merged.set(f.id, f);
     }
 
-    let items = Array.from(merged.values());
-    if (filters?.status) items = items.filter((f) => f.status === filters.status);
-    if (filters?.weaponType)
-      items = items.filter((f) => f.weaponType === filters.weaponType);
-    if (filters?.armoryLocation)
-      items = items.filter((f) => f.armoryLocation === filters.armoryLocation);
-    return items;
+    return Array.from(merged.values());
   }
 
   async registerFirearm(
     pscId: string,
     dto: CreateFirearmDto,
   ): Promise<FirearmRecord> {
-    const existing = await this.listFirearms(pscId);
-    if (
-      existing.some(
-        (f) => f.serialNumber.toLowerCase() === dto.serialNumber.toLowerCase(),
-      )
-    ) {
-      throw new ConflictException(
-        `Firearm with serial number ${dto.serialNumber} already exists in this PSC`,
-      );
+    if (this.prisma?.isDbConnected) {
+      const existingDb = await this.prisma.pscFirearm
+        .findFirst({
+          where: {
+            pscId,
+            serialNumber: { equals: dto.serialNumber, mode: 'insensitive' },
+          },
+          select: { id: true },
+        })
+        .catch(() => null);
+      if (existingDb) {
+        throw new ConflictException(
+          `Firearm with serial number ${dto.serialNumber} already exists in this PSC`,
+        );
+      }
+    } else {
+      const existing = await this.listFirearms(pscId);
+      if (
+        existing.some(
+          (f) => f.serialNumber.toLowerCase() === dto.serialNumber.toLowerCase(),
+        )
+      ) {
+        throw new ConflictException(
+          `Firearm with serial number ${dto.serialNumber} already exists in this PSC`,
+        );
+      }
     }
 
     const id = `fa-${crypto.randomUUID().slice(0, 10)}`;

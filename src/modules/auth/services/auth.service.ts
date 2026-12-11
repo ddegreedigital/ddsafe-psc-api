@@ -16,6 +16,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Prisma } from '@prisma/client';
 import * as crypto from 'crypto';
 import { CurrentUserPayload } from '../../../common/decorators/current-user.decorator';
+import { TtlCache } from '../../../common/cache/ttl-cache';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { UserRole } from '../../../common/enums/role.enum';
 import {
@@ -90,6 +91,11 @@ export type PublicPlatformAdmin = Omit<PlatformAdminRecord, 'passwordHash'> & {
   principalType: 'PLATFORM_ADMIN';
 };
 
+interface CachedPrincipalEntry {
+  principal: CurrentUserPayload;
+  passwordChangedAt: Date | null;
+}
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -99,6 +105,18 @@ export class AuthService {
   private readonly consumedRefreshTokenJtis: Set<string> = new Set();
   private readonly revokedTokens: Map<string, RevokedTokenRecord> = new Map();
   private readonly passwordCutoffByUserId: Map<string, Date> = new Map();
+  private readonly tokenNotRevokedCache = new TtlCache<string, true>(2000, 15_000);
+  private readonly principalCache = new TtlCache<string, CachedPrincipalEntry>(
+    1000,
+    30_000,
+  );
+  private readonly passwordCutoffCache = new TtlCache<string, Date | null>(
+    2000,
+    30_000,
+  );
+  private readonly revocationCacheTtlMs: number;
+  private readonly principalCacheTtlMs: number;
+  private memorySeeded = false;
   private readonly isTestEnv: boolean;
 
   constructor(
@@ -115,11 +133,54 @@ export class AuthService {
   ) {
     this.isTestEnv =
       this.configService.get<string>('NODE_ENV', 'development') === 'test';
-    this.seedTestMemoryUsers();
+    const rawRevocationTtl = Number(
+      this.configService.get<string>('AUTH_REVOCATION_CACHE_TTL_MS', '15000'),
+    );
+    this.revocationCacheTtlMs =
+      Number.isFinite(rawRevocationTtl) && rawRevocationTtl >= 0
+        ? rawRevocationTtl
+        : 15_000;
+    const rawPrincipalTtl = Number(
+      this.configService.get<string>('AUTH_PRINCIPAL_CACHE_TTL_MS', '30000'),
+    );
+    this.principalCacheTtlMs =
+      Number.isFinite(rawPrincipalTtl) && rawPrincipalTtl >= 0
+        ? rawPrincipalTtl
+        : 30_000;
   }
 
   private get useMemoryStore(): boolean {
-    return !this.prisma.isDbConnected;
+    if (!this.prisma.isDbConnected) {
+      this.ensureMemorySeeded();
+      return true;
+    }
+    return false;
+  }
+
+  private ensureMemorySeeded(): void {
+    if (this.memorySeeded) return;
+    this.memorySeeded = true;
+    this.seedTestMemoryUsers();
+  }
+
+  private invalidatePrincipalCache(userId?: string, email?: string): void {
+    const normalizedEmail = email?.trim().toLowerCase();
+    this.principalCache.deleteWhere((key, value) => {
+      if (userId && (value.principal.id === userId || key.includes(`:${userId}:`))) {
+        return true;
+      }
+      if (
+        normalizedEmail &&
+        (value.principal.email === normalizedEmail ||
+          key.endsWith(`:${normalizedEmail}`))
+      ) {
+        return true;
+      }
+      return false;
+    });
+    if (userId) {
+      this.passwordCutoffCache.delete(userId);
+    }
   }
 
   private seedTestMemoryUsers(): void {
@@ -531,6 +592,12 @@ export class AuthService {
     if (shaKey !== tokenKey) {
       this.revokedTokens.set(shaKey, { ...record, tokenKey: shaKey });
     }
+    this.tokenNotRevokedCache.deleteWhere(
+      (key) =>
+        key.includes(tokenKey) ||
+        key.includes(shaKey) ||
+        (params.jti ? key.includes(params.jti) : false),
+    );
 
     if (this.prisma.isDbConnected) {
       try {
@@ -564,26 +631,19 @@ export class AuthService {
       }
     }
 
-    if (this.prisma.isDbConnected) {
-      try {
-        const dbRevoked = await this.prisma.pscRevokedToken.findFirst({
-          where: { tokenKey: { in: candidateKeys } },
-        });
-        if (dbRevoked) {
-          throw new UnauthorizedException('Token has been revoked');
-        }
-      } catch (err) {
-        if (err instanceof UnauthorizedException) throw err;
-      }
-    }
+    await this.checkDbTokenNotRevoked(candidateKeys);
 
     if (payload && typeof payload.iat === 'number') {
       const sub = payload.sub;
-      let cutoff: Date | undefined = sub
+      let cutoff: Date | null | undefined = sub
         ? this.passwordCutoffByUserId.get(sub)
         : undefined;
 
-      if (!cutoff && sub) {
+      if (cutoff === undefined && sub && this.principalCacheTtlMs > 0) {
+        cutoff = this.passwordCutoffCache.get(sub);
+      }
+
+      if (cutoff === undefined && sub) {
         try {
           const pscUser =
             (await this.findById(sub)) || (await this.findByIdentityId(sub));
@@ -591,9 +651,10 @@ export class AuthService {
             cutoff = pscUser.passwordChangedAt;
           } else {
             const admin = await this.findPlatformAdminById(sub);
-            if (admin?.passwordChangedAt) {
-              cutoff = admin.passwordChangedAt;
-            }
+            cutoff = admin?.passwordChangedAt ?? null;
+          }
+          if (this.principalCacheTtlMs > 0) {
+            this.passwordCutoffCache.set(sub, cutoff, this.principalCacheTtlMs);
           }
         } catch {
           // Ignore transient DB lookup failures during token cutoff check
@@ -608,12 +669,95 @@ export class AuthService {
     }
   }
 
+  private async checkDbTokenNotRevoked(candidateKeys: string[]): Promise<void> {
+    if (!this.prisma.isDbConnected) {
+      return;
+    }
+
+    const cacheEnabled = this.revocationCacheTtlMs > 0;
+    const cacheKey = candidateKeys.join('|');
+    if (cacheEnabled && this.tokenNotRevokedCache.has(cacheKey)) {
+      return;
+    }
+
+    try {
+      const dbRevoked = await this.prisma.pscRevokedToken.findFirst({
+        where: { tokenKey: { in: candidateKeys } },
+        select: { id: true },
+      });
+      if (dbRevoked) {
+        throw new UnauthorizedException('Token has been revoked');
+      }
+      if (cacheEnabled) {
+        this.tokenNotRevokedCache.set(
+          cacheKey,
+          true,
+          this.revocationCacheTtlMs,
+        );
+      }
+    } catch (err) {
+      if (err instanceof UnauthorizedException) throw err;
+    }
+  }
+
+  /**
+   * Combined hot-path auth check used by JwtAuthGuard:
+   * runs DB token revocation check and principal resolution in parallel (with short TTL caching)
+   * and validates passwordChangedAt cutoff without extra fallback DB queries.
+   */
+  async authenticateTokenPayload(
+    rawToken: string,
+    payload: DecodedJwtPayload,
+  ): Promise<CurrentUserPayload> {
+    const shaKey = this.hashTokenKey(rawToken);
+    const candidateKeys = payload?.jti ? [payload.jti, shaKey] : [shaKey];
+
+    for (const key of candidateKeys) {
+      if (this.revokedTokens.has(key)) {
+        throw new UnauthorizedException('Token has been revoked');
+      }
+    }
+
+    if (payload && typeof payload.iat === 'number' && payload.sub) {
+      const memCutoff = this.passwordCutoffByUserId.get(payload.sub);
+      if (memCutoff && payload.iat < Math.floor(memCutoff.getTime() / 1000)) {
+        throw new UnauthorizedException(
+          'Session invalidated after password change or global logout',
+        );
+      }
+    }
+
+    const [, resolved] = await Promise.all([
+      this.checkDbTokenNotRevoked(candidateKeys),
+      this.resolvePrincipalEntryFromPayload(payload),
+    ]);
+
+    if (payload && typeof payload.iat === 'number') {
+      const memCutoff =
+        this.passwordCutoffByUserId.get(resolved.principal.id) ??
+        (payload.sub ? this.passwordCutoffByUserId.get(payload.sub) : undefined);
+      const effectiveCutoff = memCutoff ?? resolved.passwordChangedAt;
+      if (
+        effectiveCutoff &&
+        payload.iat < Math.floor(effectiveCutoff.getTime() / 1000)
+      ) {
+        throw new UnauthorizedException(
+          'Session invalidated after password change or global logout',
+        );
+      }
+    }
+
+    return resolved.principal;
+  }
+
   private async markPasswordCutoff(
     userId: string,
     principalType: CurrentUserPayload['principalType'],
     now: Date,
   ): Promise<void> {
     this.passwordCutoffByUserId.set(userId, now);
+    this.passwordCutoffCache.set(userId, now);
+    this.invalidatePrincipalCache(userId);
 
     if (principalType === 'PLATFORM_ADMIN') {
       const memAdmin = this.testMemoryPlatformAdmins.get(userId);
@@ -855,21 +999,28 @@ export class AuthService {
       };
     }
 
-    const user = await this.findById(currentUser.id);
+    const [user, company] = await Promise.all([
+      this.findById(currentUser.id),
+      this.prisma.isDbConnected && currentUser.pscId
+        ? this.prisma.pscCompany.findUnique({
+            where: { id: currentUser.pscId },
+          })
+        : Promise.resolve(null),
+    ]);
     if (!user) {
       throw new NotFoundException(`PSC user ${currentUser.id} not found`);
     }
 
-    let company: Record<string, unknown> | null = null;
-    if (this.prisma.isDbConnected) {
-      company = await this.prisma.pscCompany.findUnique({
+    let resolvedCompany: Record<string, unknown> | null = company;
+    if (!resolvedCompany && this.prisma.isDbConnected && user.pscId !== currentUser.pscId) {
+      resolvedCompany = await this.prisma.pscCompany.findUnique({
         where: { id: user.pscId },
       });
     }
 
     return {
       user: this.sanitizeUser(user),
-      company,
+      company: resolvedCompany,
     };
   }
 
@@ -1012,6 +1163,7 @@ export class AuthService {
           },
         });
         const mapped = this.mapFromDb(updated);
+        this.invalidatePrincipalCache(mapped.id, mapped.email);
         await this.estateSyncService?.enqueueMemberSync(mapped);
         return {
           user: this.sanitizeUser(mapped),
@@ -1242,7 +1394,9 @@ export class AuthService {
           ...(patch.isActive !== undefined ? { isActive: patch.isActive } : {}),
         },
       });
-      return this.sanitizeUser(this.mapFromDb(updated));
+      const mapped = this.mapFromDb(updated);
+      this.invalidatePrincipalCache(mapped.id, mapped.email);
+      return this.sanitizeUser(mapped);
     }
 
     const updatedRecord: PscUserRecord = {
@@ -1260,6 +1414,7 @@ export class AuthService {
       updatedAt: new Date(),
     };
     this.testMemoryUsers.set(userId, updatedRecord);
+    this.invalidatePrincipalCache(updatedRecord.id, updatedRecord.email);
     return updatedRecord ? this.sanitizeUser(updatedRecord) : this.sanitizeUser(existing);
   }
 
@@ -1296,6 +1451,7 @@ export class AuthService {
         },
       });
       const mapped = this.mapFromDb(updated);
+      this.invalidatePrincipalCache(mapped.id, mapped.email);
       if (dto.isActive === false) {
         await this.estateSyncService?.enqueueMemberSync(mapped);
       }
@@ -1316,6 +1472,7 @@ export class AuthService {
       updatedAt: new Date(),
     };
     this.testMemoryUsers.set(targetUserId, updatedRecord);
+    this.invalidatePrincipalCache(updatedRecord.id, updatedRecord.email);
     if (dto.isActive === false) {
       await this.estateSyncService?.enqueueMemberSync(updatedRecord);
     }
@@ -1358,6 +1515,17 @@ export class AuthService {
     payload: DecodedJwtPayload,
     fallbackEmail?: string,
   ): Promise<CurrentUserPayload> {
+    const entry = await this.resolvePrincipalEntryFromPayload(
+      payload,
+      fallbackEmail,
+    );
+    return entry.principal;
+  }
+
+  private async resolvePrincipalEntryFromPayload(
+    payload: DecodedJwtPayload,
+    fallbackEmail?: string,
+  ): Promise<CachedPrincipalEntry> {
     const email = (
       (typeof payload.email === 'string' ? payload.email : fallbackEmail) || ''
     )
@@ -1368,7 +1536,12 @@ export class AuthService {
       payload.ptype === 'ESTATE_ADMIN' ||
       this.identityClient.hasEstateAudience(payload.aud);
 
-    // 1. Estate Admin (`aud: "estate"` or `ptype: 'ESTATE_ADMIN'`) — 1 targeted query
+    const isHubToken =
+      !isEstateToken &&
+      (payload.ptype === 'PLATFORM_ADMIN' ||
+        this.identityClient.hasHubAudience(payload.aud));
+
+    // Validate local token ptype invariants synchronously before cache lookup
     if (isEstateToken) {
       if (
         payload.iss === 'ddsafe-psc-local' &&
@@ -1383,46 +1556,7 @@ export class AuthService {
           'Estate Admin identity could not be resolved',
         );
       }
-      const estateAdmin = this.estateAdminResolver
-        ? await this.estateAdminResolver.resolveByEmail(email)
-        : null;
-      if (estateAdmin) {
-        return {
-          id: estateAdmin.id,
-          email: estateAdmin.email,
-          principalType: 'ESTATE_ADMIN',
-          estateId: estateAdmin.estateId,
-          roles: [UserRole.ESTATE_ADMIN],
-        };
-      }
-      const invitedEstateAdmin = await this.findByEmail(email);
-      if (
-        invitedEstateAdmin &&
-        invitedEstateAdmin.role === UserRole.ESTATE_ADMIN
-      ) {
-        if (!invitedEstateAdmin.isActive) {
-          throw new ForbiddenException('Estate Admin account is deactivated');
-        }
-        return {
-          id: invitedEstateAdmin.id,
-          email: invitedEstateAdmin.email,
-          principalType: 'ESTATE_ADMIN',
-          pscId: invitedEstateAdmin.pscId,
-          estateId: invitedEstateAdmin.estateId,
-          roles: [UserRole.ESTATE_ADMIN],
-        };
-      }
-      throw new UnauthorizedException(
-        'Authenticated identity is not an authorized Estate Admin',
-      );
-    }
-
-    const isHubToken =
-      payload.ptype === 'PLATFORM_ADMIN' ||
-      this.identityClient.hasHubAudience(payload.aud);
-
-    // 2. Platform Admin (`aud: "hub"` or `ptype: 'PLATFORM_ADMIN'`) — 1 targeted query
-    if (isHubToken) {
+    } else if (isHubToken) {
       if (
         payload.iss === 'ddsafe-psc-local' &&
         payload.ptype !== 'PLATFORM_ADMIN'
@@ -1431,28 +1565,7 @@ export class AuthService {
           'Token principal type claim does not match Platform Admin table',
         );
       }
-      const platformAdmin = await this.resolveOrLinkPlatformAdmin(
-        payload,
-        email,
-      );
-      if (!platformAdmin) {
-        throw new UnauthorizedException(
-          'Authenticated identity is not a valid Platform Admin',
-        );
-      }
-      if (!platformAdmin.isActive) {
-        throw new ForbiddenException('Platform admin account is deactivated');
-      }
-      return {
-        id: platformAdmin.id,
-        email: platformAdmin.email,
-        principalType: 'PLATFORM_ADMIN',
-        roles: [UserRole.D_DEGREE_INTERNAL_ADMIN],
-      };
-    }
-
-    // 3. PSC User (`aud: "psc"` or `ptype: 'PSC_USER'`) — 1 targeted query
-    if (
+    } else if (
       payload.iss === 'ddsafe-psc-local' &&
       payload.ptype &&
       payload.ptype !== 'PSC_USER'
@@ -1462,29 +1575,119 @@ export class AuthService {
       );
     }
 
-    const pscUser = await this.resolveOrLinkPscUser(payload, email);
-    if (!pscUser.isActive) {
-      throw new ForbiddenException('PSC user account is deactivated');
-    }
+    const audGroup = isEstateToken ? 'estate' : isHubToken ? 'hub' : 'psc';
+    const sub = payload.sub || '';
+    const cacheKey = `${audGroup}:${sub}:${email}`;
 
-    if (pscUser.role === UserRole.ESTATE_ADMIN) {
+    const loadPrincipal = async (): Promise<CachedPrincipalEntry> => {
+      // 1. Estate Admin (`aud: "estate"` or `ptype: 'ESTATE_ADMIN'`) — 1 targeted query
+      if (isEstateToken) {
+        const estateAdmin = this.estateAdminResolver
+          ? await this.estateAdminResolver.resolveByEmail(email)
+          : null;
+        if (estateAdmin) {
+          return {
+            principal: {
+              id: estateAdmin.id,
+              email: estateAdmin.email,
+              principalType: 'ESTATE_ADMIN',
+              estateId: estateAdmin.estateId,
+              roles: [UserRole.ESTATE_ADMIN],
+            },
+            passwordChangedAt: null,
+          };
+        }
+        const invitedEstateAdmin = await this.findByEmail(email);
+        if (
+          invitedEstateAdmin &&
+          invitedEstateAdmin.role === UserRole.ESTATE_ADMIN
+        ) {
+          if (!invitedEstateAdmin.isActive) {
+            throw new ForbiddenException('Estate Admin account is deactivated');
+          }
+          return {
+            principal: {
+              id: invitedEstateAdmin.id,
+              email: invitedEstateAdmin.email,
+              principalType: 'ESTATE_ADMIN',
+              pscId: invitedEstateAdmin.pscId,
+              estateId: invitedEstateAdmin.estateId,
+              roles: [UserRole.ESTATE_ADMIN],
+            },
+            passwordChangedAt: invitedEstateAdmin.passwordChangedAt ?? null,
+          };
+        }
+        throw new UnauthorizedException(
+          'Authenticated identity is not an authorized Estate Admin',
+        );
+      }
+
+      // 2. Platform Admin (`aud: "hub"` or `ptype: 'PLATFORM_ADMIN'`) — 1 targeted query
+      if (isHubToken) {
+        const platformAdmin = await this.resolveOrLinkPlatformAdmin(
+          payload,
+          email,
+        );
+        if (!platformAdmin) {
+          throw new UnauthorizedException(
+            'Authenticated identity is not a valid Platform Admin',
+          );
+        }
+        if (!platformAdmin.isActive) {
+          throw new ForbiddenException('Platform admin account is deactivated');
+        }
+        return {
+          principal: {
+            id: platformAdmin.id,
+            email: platformAdmin.email,
+            principalType: 'PLATFORM_ADMIN',
+            roles: [UserRole.D_DEGREE_INTERNAL_ADMIN],
+          },
+          passwordChangedAt: platformAdmin.passwordChangedAt ?? null,
+        };
+      }
+
+      // 3. PSC User (`aud: "psc"` or `ptype: 'PSC_USER'`) — 1 targeted query
+      const pscUser = await this.resolveOrLinkPscUser(payload, email);
+      if (!pscUser.isActive) {
+        throw new ForbiddenException('PSC user account is deactivated');
+      }
+
+      if (pscUser.role === UserRole.ESTATE_ADMIN) {
+        return {
+          principal: {
+            id: pscUser.id,
+            email: pscUser.email,
+            principalType: 'ESTATE_ADMIN',
+            pscId: pscUser.pscId,
+            estateId: pscUser.estateId,
+            roles: [UserRole.ESTATE_ADMIN],
+          },
+          passwordChangedAt: pscUser.passwordChangedAt ?? null,
+        };
+      }
+
       return {
-        id: pscUser.id,
-        email: pscUser.email,
-        principalType: 'ESTATE_ADMIN',
-        pscId: pscUser.pscId,
-        estateId: pscUser.estateId,
-        roles: [UserRole.ESTATE_ADMIN],
+        principal: {
+          id: pscUser.id,
+          email: pscUser.email,
+          principalType: 'PSC_USER',
+          pscId: pscUser.pscId,
+          roles: [pscUser.role],
+        },
+        passwordChangedAt: pscUser.passwordChangedAt ?? null,
       };
+    };
+
+    if (this.principalCacheTtlMs <= 0) {
+      return loadPrincipal();
     }
 
-    return {
-      id: pscUser.id,
-      email: pscUser.email,
-      principalType: 'PSC_USER',
-      pscId: pscUser.pscId,
-      roles: [pscUser.role],
-    };
+    return this.principalCache.getOrLoad(
+      cacheKey,
+      loadPrincipal,
+      this.principalCacheTtlMs,
+    );
   }
 
   private async resolveOrLinkPlatformAdmin(
@@ -1586,6 +1789,7 @@ export class AuthService {
           },
         });
         const mapped = this.mapFromDb(updated);
+        this.invalidatePrincipalCache(mapped.id, mapped.email);
         await this.estateSyncService?.enqueueMemberSync(mapped);
         return mapped;
       }

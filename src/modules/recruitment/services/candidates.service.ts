@@ -175,12 +175,67 @@ export class CandidatesService {
   }
 
   async listCandidates(pscId: string, query: QueryCandidateDto) {
-    const all = await this.loadAllForPsc(pscId);
+    const page = query.page || 1;
+    const limit = query.limit || 20;
 
     const stageCounts: Record<string, number> = {};
     for (const stage of Object.values(CandidateStage)) {
       stageCounts[stage] = 0;
     }
+
+    if (this.prisma?.isDbConnected) {
+      try {
+        const where: Record<string, any> = { pscId };
+        if (query.stage) where.stage = query.stage;
+        if (query.ninVerified !== undefined) {
+          where.ninVerified = query.ninVerified;
+        }
+        if (query.search) {
+          const q = query.search.trim();
+          where.OR = [
+            { firstName: { contains: q, mode: 'insensitive' } },
+            { lastName: { contains: q, mode: 'insensitive' } },
+            { phone: { contains: q } },
+            { email: { contains: q, mode: 'insensitive' } },
+            { appliedPosition: { contains: q, mode: 'insensitive' } },
+          ];
+        }
+
+        const [rows, total, groupedStages] = await Promise.all([
+          this.prisma.pscCandidate.findMany({
+            where,
+            orderBy: { createdAt: 'desc' },
+            skip: (page - 1) * limit,
+            take: limit,
+          }),
+          this.prisma.pscCandidate.count({ where }),
+          this.prisma.pscCandidate.groupBy({
+            by: ['stage'],
+            where: { pscId },
+            _count: { _all: true },
+          }),
+        ]);
+
+        for (const g of groupedStages) {
+          stageCounts[g.stage] = g._count._all;
+        }
+
+        const items = rows.map((r) => {
+          const mapped = this.mapFromDb(r);
+          this.candidates.set(mapped.id, mapped);
+          return mapped;
+        });
+
+        return {
+          items,
+          meta: { total, page, limit, stageCounts },
+        };
+      } catch {
+        // Fallback to memory
+      }
+    }
+
+    const all = await this.loadAllForPsc(pscId);
     for (const c of all) {
       stageCounts[c.stage] = (stageCounts[c.stage] || 0) + 1;
     }
@@ -205,8 +260,6 @@ export class CandidatesService {
     }
 
     const total = filtered.length;
-    const page = query.page || 1;
-    const limit = query.limit || 20;
     const items = filtered.slice((page - 1) * limit, page * limit);
 
     return {

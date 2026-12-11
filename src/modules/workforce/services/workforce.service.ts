@@ -625,7 +625,57 @@ export class WorkforceService {
     pscId: string,
     query: Partial<QueryGuardDto> = {},
   ): Promise<{ guards: GuardProfile[]; total: number; page: number; limit: number }> {
-    let list = await this.loadGuardsForPsc(pscId);
+    let list: GuardProfile[];
+
+    if (this.prisma?.isDbConnected) {
+      const merged = new Map<string, GuardProfile>();
+      try {
+        const where: Record<string, any> = { pscId };
+        if (query.employmentStatus) {
+          where.employmentStatus = this.toPrismaEmploymentStatus(
+            query.employmentStatus,
+          );
+        }
+        if (query.search) {
+          const q = query.search.trim();
+          where.OR = [
+            { firstName: { contains: q, mode: 'insensitive' } },
+            { lastName: { contains: q, mode: 'insensitive' } },
+            { employeeReferenceNumber: { contains: q, mode: 'insensitive' } },
+            { phone: { contains: q } },
+          ];
+        }
+
+        const dbGuards = await this.prisma.pscGuard.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+        });
+        for (const dbGuard of dbGuards) {
+          const mapped = this.mapFromDb(dbGuard);
+          merged.set(mapped.id, mapped);
+          this.guards.set(mapped.id, mapped);
+        }
+      } catch {
+        // Fallback to in-memory
+      }
+
+      for (const guard of this.guards.values()) {
+        if (guard.pscId === pscId && !merged.has(guard.id)) {
+          const eligibility = this.evaluateDeploymentEligibility(
+            guard.employmentStatus,
+            guard.vettingStatus,
+            guard.licence.expiryDate,
+          );
+          guard.isEligibleForDeployment = eligibility.isEligible;
+          guard.ineligibilityReasons = eligibility.reasons;
+          merged.set(guard.id, guard);
+        }
+      }
+
+      list = Array.from(merged.values());
+    } else {
+      list = await this.loadGuardsForPsc(pscId);
+    }
 
     // Filter by employment status
     if (query.employmentStatus) {
@@ -661,6 +711,44 @@ export class WorkforceService {
     const paginated = list.slice(skip, skip + limit);
 
     return { guards: paginated, total, page, limit };
+  }
+
+  async findByIds(pscId: string, guardIds: string[]): Promise<GuardProfile[]> {
+    const uniqueIds = Array.from(new Set(guardIds.filter(Boolean)));
+    if (uniqueIds.length === 0) {
+      return [];
+    }
+
+    const resultMap = new Map<string, GuardProfile>();
+    const missingIds: string[] = [];
+
+    for (const id of uniqueIds) {
+      const cached = this.guards.get(id);
+      if (cached && cached.pscId === pscId) {
+        resultMap.set(id, cached);
+      } else {
+        missingIds.push(id);
+      }
+    }
+
+    if (missingIds.length > 0 && this.prisma?.isDbConnected) {
+      try {
+        const dbGuards = await this.prisma.pscGuard.findMany({
+          where: { pscId, id: { in: missingIds } },
+        });
+        for (const dbGuard of dbGuards) {
+          const mapped = this.mapFromDb(dbGuard);
+          this.guards.set(mapped.id, mapped);
+          resultMap.set(mapped.id, mapped);
+        }
+      } catch {
+        // Fallback to in-memory
+      }
+    }
+
+    return uniqueIds
+      .map((id) => resultMap.get(id))
+      .filter((g): g is GuardProfile => Boolean(g));
   }
 
   async findById(pscId: string, guardId: string): Promise<GuardProfile> {
@@ -795,7 +883,19 @@ export class WorkforceService {
     pscId: string,
     query: { guardId?: string; status?: string; search?: string } = {},
   ) {
-    const { guards } = await this.listGuards(pscId, { limit: 1000 });
+    let guards: GuardProfile[];
+    if (query.guardId) {
+      try {
+        guards = [await this.findById(pscId, query.guardId)];
+      } catch (err) {
+        if (err instanceof NotFoundException) {
+          return [];
+        }
+        throw err;
+      }
+    } else {
+      guards = await this.loadGuardsForPsc(pscId);
+    }
     const now = new Date();
     const normalizedSearch = query.search?.trim().toLowerCase();
     const normalizedStatus = query.status?.trim().toUpperCase();

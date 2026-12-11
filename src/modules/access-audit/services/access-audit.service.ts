@@ -39,6 +39,9 @@ export class AccessAuditService {
       timestamp: new Date(),
     };
     this.logEntries.push(fullEntry);
+    if (this.prisma?.isDbConnected && this.logEntries.length > 500) {
+      this.logEntries.splice(0, this.logEntries.length - 500);
+    }
 
     if (this.prisma?.isDbConnected) {
       try {
@@ -130,21 +133,44 @@ export class AccessAuditService {
       limit?: number;
     } = {},
   ) {
-    const mergedMap = new Map<string, AccessAuditLogEntry>();
+    const page = filters.page || 1;
+    const limit = filters.limit || 25;
 
     if (this.prisma?.isDbConnected) {
       try {
-        const dbLogs = await this.prisma.pscAccessAuditLog.findMany({
-          where: {
-            pscId,
-            ...(filters.estateId ? { estateId: filters.estateId } : {}),
-            ...(filters.accessResult
-              ? { accessResult: filters.accessResult }
-              : {}),
-          },
-          orderBy: { createdAt: 'desc' },
-        });
-        for (const db of dbLogs) {
+        const where: Record<string, any> = { pscId };
+        if (filters.estateId) where.estateId = filters.estateId;
+        if (filters.accessResult) where.accessResult = filters.accessResult;
+        if (filters.resourceRequested) {
+          where.resourceRequested = {
+            contains: filters.resourceRequested,
+            mode: 'insensitive',
+          };
+        }
+        if (filters.performedBy) {
+          where.performedBy = {
+            contains: filters.performedBy,
+            mode: 'insensitive',
+          };
+        }
+        if (filters.from || filters.to) {
+          where.createdAt = {
+            ...(filters.from ? { gte: new Date(filters.from) } : {}),
+            ...(filters.to ? { lte: new Date(filters.to) } : {}),
+          };
+        }
+
+        const [dbLogs, total] = await Promise.all([
+          this.prisma.pscAccessAuditLog.findMany({
+            where,
+            orderBy: { createdAt: 'desc' },
+            skip: (page - 1) * limit,
+            take: limit,
+          }),
+          this.prisma.pscAccessAuditLog.count({ where }),
+        ]);
+
+        const items: AccessAuditLogEntry[] = dbLogs.map((db) => {
           const rawResource = db.resourceRequested || '';
           const spaceIdx = rawResource.indexOf(' ');
           const action =
@@ -152,7 +178,7 @@ export class AccessAuditService {
           const resource =
             spaceIdx > 0 ? rawResource.slice(spaceIdx + 1) : rawResource;
 
-          mergedMap.set(db.id, {
+          return {
             id: db.id,
             pscId: db.pscId,
             estateId: db.estateId,
@@ -163,13 +189,19 @@ export class AccessAuditService {
             accessResult: db.accessResult as AccessResult,
             reason: db.denialReason || undefined,
             timestamp: db.createdAt,
-          });
-        }
+          };
+        });
+
+        return {
+          items,
+          meta: { total, page, limit },
+        };
       } catch {
         // Fallback to in-memory
       }
     }
 
+    const mergedMap = new Map<string, AccessAuditLogEntry>();
     for (const entry of this.logEntries) {
       if (entry.pscId !== pscId) continue;
       if (filters.estateId && entry.estateId !== filters.estateId) continue;
@@ -210,8 +242,6 @@ export class AccessAuditService {
     );
 
     const total = items.length;
-    const page = filters.page || 1;
-    const limit = filters.limit || 25;
     const paginated = items.slice((page - 1) * limit, page * limit);
 
     return {

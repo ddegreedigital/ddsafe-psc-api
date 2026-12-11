@@ -20,6 +20,7 @@ interface CachedGrantList {
 export class EstateApiGrantsAdapter implements IGrantsPort {
   private readonly logger = new Logger(EstateApiGrantsAdapter.name);
   private readonly cache = new Map<string, CachedGrantList>();
+  private readonly inFlightByPsc = new Map<string, Promise<EstateGrant[]>>();
   private readonly cacheTtlMs = 30_000;
   private readonly isProduction: boolean;
 
@@ -80,27 +81,39 @@ export class EstateApiGrantsAdapter implements IGrantsPort {
       return cached.grants;
     }
 
-    try {
-      const response =
-        await this.estateApiClient.fetchAccessGrantsAsService(pscId);
-      const rawItems = this.extractGrantArray(response);
-      const mapped = rawItems.map((item) => this.mapRemoteGrant(item, pscId));
-
-      this.cache.set(pscId, {
-        grants: mapped,
-        fetchedAt: Date.now(),
-      });
-
-      return mapped;
-    } catch (err) {
-      if (this.isProduction) {
-        throw err;
-      }
-      this.logger.warn(
-        `Failed to fetch access grants from Estate API for ${pscId}; falling back to local store: ${(err as Error).message}`,
-      );
-      return this.prismaGrantsService.listGrantsForPsc(pscId);
+    const existingPromise = this.inFlightByPsc.get(pscId);
+    if (existingPromise) {
+      return existingPromise;
     }
+
+    const loadPromise = (async () => {
+      try {
+        const response =
+          await this.estateApiClient.fetchAccessGrantsAsService(pscId);
+        const rawItems = this.extractGrantArray(response);
+        const mapped = rawItems.map((item) => this.mapRemoteGrant(item, pscId));
+
+        this.cache.set(pscId, {
+          grants: mapped,
+          fetchedAt: Date.now(),
+        });
+
+        return mapped;
+      } catch (err) {
+        if (this.isProduction) {
+          throw err;
+        }
+        this.logger.warn(
+          `Failed to fetch access grants from Estate API for ${pscId}; falling back to local store: ${(err as Error).message}`,
+        );
+        return this.prismaGrantsService.listGrantsForPsc(pscId);
+      } finally {
+        this.inFlightByPsc.delete(pscId);
+      }
+    })();
+
+    this.inFlightByPsc.set(pscId, loadPromise);
+    return loadPromise;
   }
 
   async createGrant(): Promise<EstateGrant> {
