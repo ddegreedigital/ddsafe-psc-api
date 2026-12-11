@@ -11,6 +11,7 @@ import {
 } from '../../grants/interfaces/grants-port.interface';
 import { GrantScope } from '../../../common/enums/scope.enum';
 import { GrantStatus } from '../../../common/enums/status.enum';
+import { TtlCache } from '../../../common/cache/ttl-cache';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import {
   RecordGuardPositionDto,
@@ -54,6 +55,7 @@ export interface EstateLiveGuardPositions {
 export class PatrolsService {
   private gpsConfigs: Map<string, PatrolGpsConfig> = new Map();
   private livePositions: Map<string, LiveGuardPosition> = new Map();
+  private readonly estateNameCache = new TtlCache<string, string>(500, 300_000);
 
   constructor(
     @Inject(GRANTS_PORT) private readonly grantsPort: IGrantsPort,
@@ -94,21 +96,58 @@ export class PatrolsService {
     return `${pscId}:${estateId}:${guardId}`;
   }
 
-  private async resolveEstateName(estateId: string): Promise<string> {
-    if (this.prisma?.isDbConnected) {
+  private fallbackEstateName(estateId: string): string {
+    return estateId === 'estate-oderasafe'
+      ? 'OderaSafe Estate'
+      : `Estate ${estateId}`;
+  }
+
+  private async resolveEstateNames(
+    estateIds: string[],
+  ): Promise<Map<string, string>> {
+    const result = new Map<string, string>();
+    const missing: string[] = [];
+
+    for (const id of new Set(estateIds)) {
+      const cached = this.estateNameCache.get(id);
+      if (cached) {
+        result.set(id, cached);
+      } else {
+        missing.push(id);
+      }
+    }
+
+    if (missing.length > 0 && this.prisma?.isDbConnected) {
       try {
-        const estate = await this.prisma.estate.findUnique({
-          where: { id: estateId },
-          select: { name: true },
+        const estates = await this.prisma.estate.findMany({
+          where: { id: { in: missing } },
+          select: { id: true, name: true },
         });
-        if (estate?.name) {
-          return estate.name;
+        for (const est of estates) {
+          if (est.name) {
+            this.estateNameCache.set(est.id, est.name);
+            result.set(est.id, est.name);
+          }
         }
       } catch {
         // Fallback
       }
     }
-    return estateId === 'estate-oderasafe' ? 'OderaSafe Estate' : `Estate ${estateId}`;
+
+    for (const id of missing) {
+      if (!result.has(id)) {
+        const fallback = this.fallbackEstateName(id);
+        this.estateNameCache.set(id, fallback);
+        result.set(id, fallback);
+      }
+    }
+
+    return result;
+  }
+
+  private async resolveEstateName(estateId: string): Promise<string> {
+    const names = await this.resolveEstateNames([estateId]);
+    return names.get(estateId) || this.fallbackEstateName(estateId);
   }
 
   private async getAuthorizedGrants(pscId: string): Promise<EstateGrant[]> {
@@ -164,12 +203,15 @@ export class PatrolsService {
       return [this.getOrDefaultConfig(pscId, estateId, name)];
     }
 
-    const configs: PatrolGpsConfig[] = [];
-    for (const id of estateIds) {
-      const name = await this.resolveEstateName(id);
-      configs.push(this.getOrDefaultConfig(pscId, id, name));
-    }
-    return configs;
+    const uniqueIds = Array.from(estateIds);
+    const namesById = await this.resolveEstateNames(uniqueIds);
+    return uniqueIds.map((id) =>
+      this.getOrDefaultConfig(
+        pscId,
+        id,
+        namesById.get(id) || this.fallbackEstateName(id),
+      ),
+    );
   }
 
   async toggleGpsSwitch(
@@ -261,60 +303,68 @@ export class PatrolsService {
         (!estateId || g.estateId === estateId),
     );
 
-    const results: EstateLiveGuardPositions[] = [];
-
-    for (const grant of permittedGrants) {
-      const estateName = await this.resolveEstateName(grant.estateId);
-      const config = this.getOrDefaultConfig(pscId, grant.estateId, estateName);
-      const guardMap = new Map<string, LiveGuardPosition>();
-
-      if (config.gpsTrackingEnabled && this.prisma?.isDbConnected) {
-        try {
-          const rows = await this.prisma.guardLocation.findMany({
-            where: { estateId: grant.estateId },
-            orderBy: { recordedAt: 'desc' },
-            take: 100,
-          });
-          for (const row of rows) {
-            if (!guardMap.has(row.guardId)) {
-              guardMap.set(row.guardId, {
-                guardId: row.guardId,
-                estateId: row.estateId,
-                latitude: row.latitude,
-                longitude: row.longitude,
-                speed: row.speed ?? undefined,
-                heading: row.heading ?? undefined,
-                batteryLevel: row.batteryLevel ?? undefined,
-                recordedAt: row.recordedAt,
-              });
-            }
-          }
-        } catch {
-          // Fallback to in-memory positions
-        }
-      }
-
-      if (config.gpsTrackingEnabled) {
-        for (const [key, pos] of this.livePositions.entries()) {
-          if (key.startsWith(`${pscId}:${grant.estateId}:`)) {
-            const existing = guardMap.get(pos.guardId);
-            if (!existing || pos.recordedAt >= existing.recordedAt) {
-              guardMap.set(pos.guardId, pos);
-            }
-          }
-        }
-      }
-
-      results.push({
-        estateId: grant.estateId,
-        estateName,
-        gpsTrackingEnabled: config.gpsTrackingEnabled,
-        geofenceRadiusMeters: config.geofenceRadiusMeters,
-        pingIntervalSeconds: config.pingIntervalSeconds,
-        guards: Array.from(guardMap.values()),
-      });
+    if (permittedGrants.length === 0) {
+      return [];
     }
 
-    return results;
+    const estateNamesById = await this.resolveEstateNames(
+      permittedGrants.map((g) => g.estateId),
+    );
+
+    return Promise.all(
+      permittedGrants.map(async (grant) => {
+        const estateName =
+          estateNamesById.get(grant.estateId) ||
+          this.fallbackEstateName(grant.estateId);
+        const config = this.getOrDefaultConfig(pscId, grant.estateId, estateName);
+        const guardMap = new Map<string, LiveGuardPosition>();
+
+        if (config.gpsTrackingEnabled && this.prisma?.isDbConnected) {
+          try {
+            const rows = await this.prisma.guardLocation.findMany({
+              where: { estateId: grant.estateId },
+              orderBy: { recordedAt: 'desc' },
+              take: 100,
+            });
+            for (const row of rows) {
+              if (!guardMap.has(row.guardId)) {
+                guardMap.set(row.guardId, {
+                  guardId: row.guardId,
+                  estateId: row.estateId,
+                  latitude: row.latitude,
+                  longitude: row.longitude,
+                  speed: row.speed ?? undefined,
+                  heading: row.heading ?? undefined,
+                  batteryLevel: row.batteryLevel ?? undefined,
+                  recordedAt: row.recordedAt,
+                });
+              }
+            }
+          } catch {
+            // Fallback to in-memory positions
+          }
+        }
+
+        if (config.gpsTrackingEnabled) {
+          for (const [key, pos] of this.livePositions.entries()) {
+            if (key.startsWith(`${pscId}:${grant.estateId}:`)) {
+              const existing = guardMap.get(pos.guardId);
+              if (!existing || pos.recordedAt >= existing.recordedAt) {
+                guardMap.set(pos.guardId, pos);
+              }
+            }
+          }
+        }
+
+        return {
+          estateId: grant.estateId,
+          estateName,
+          gpsTrackingEnabled: config.gpsTrackingEnabled,
+          geofenceRadiusMeters: config.geofenceRadiusMeters,
+          pingIntervalSeconds: config.pingIntervalSeconds,
+          guards: Array.from(guardMap.values()),
+        };
+      }),
+    );
   }
 }

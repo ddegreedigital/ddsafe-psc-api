@@ -210,7 +210,13 @@ export class ClientCrmService {
     const merged = new Map<string, ClientOrgRecord>();
     if (this.prisma?.isDbConnected) {
       const rows = await this.prisma.pscClientOrganization
-        .findMany({ where: { pscId }, orderBy: { createdAt: 'desc' } })
+        .findMany({
+          where: {
+            pscId,
+            ...(status ? { status } : {}),
+          },
+          orderBy: { createdAt: 'desc' },
+        })
         .catch(() => []);
       for (const r of rows) {
         const m: ClientOrgRecord = {
@@ -236,12 +242,15 @@ export class ClientCrmService {
         this.clients.set(m.id, m);
       }
     }
+
     for (const c of this.clients.values()) {
-      if (c.pscId === pscId && !merged.has(c.id)) merged.set(c.id, c);
+      if (c.pscId === pscId && !merged.has(c.id)) {
+        if (!status || c.status === status) {
+          merged.set(c.id, c);
+        }
+      }
     }
-    let items = Array.from(merged.values());
-    if (status) items = items.filter((c) => c.status === status);
-    return items;
+    return Array.from(merged.values());
   }
 
   async createClient(
@@ -297,10 +306,39 @@ export class ClientCrmService {
   }
 
   async getClient(pscId: string, id: string): Promise<ClientOrgRecord> {
-    const all = await this.listClients(pscId);
-    const match = all.find((c) => c.id === id);
-    if (!match) throw new NotFoundException(`Client organization ${id} not found`);
-    return match;
+    const cached = this.clients.get(id);
+    if (cached && cached.pscId === pscId) {
+      return cached;
+    }
+    if (this.prisma?.isDbConnected) {
+      const r = await this.prisma.pscClientOrganization
+        .findFirst({ where: { id, pscId } })
+        .catch(() => null);
+      if (r) {
+        const m: ClientOrgRecord = {
+          id: r.id,
+          pscId: r.pscId,
+          organizationName: r.organizationName,
+          tradingName: r.tradingName || undefined,
+          clientType: r.clientType as ClientType,
+          rcOrTinNumber: r.rcOrTinNumber || undefined,
+          primaryContactName: r.primaryContactName,
+          primaryContactEmail: r.primaryContactEmail,
+          primaryContactPhone: r.primaryContactPhone,
+          billingAddress: r.billingAddress,
+          city: r.city,
+          state: r.state,
+          logoUrl: r.logoUrl || undefined,
+          accountManagerUserId: r.accountManagerUserId || undefined,
+          status: r.status as ClientStatus,
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt,
+        };
+        this.clients.set(m.id, m);
+        return m;
+      }
+    }
+    throw new NotFoundException(`Client organization ${id} not found`);
   }
 
   async updateClient(
@@ -383,43 +421,46 @@ export class ClientCrmService {
   // --- Client Estates ---
   async listClientEstates(pscId: string) {
     const merged = new Map<string, ClientEstateRecord>();
-    if (this.prisma?.isDbConnected) {
-      const rows = await this.prisma.pscClientEstate
-        .findMany({ where: { pscId }, orderBy: { createdAt: 'desc' } })
-        .catch(() => []);
-      for (const r of rows) {
-        const m: ClientEstateRecord = {
-          id: r.id,
-          pscId: r.pscId,
-          clientId: r.clientId || undefined,
-          hubEstateId: r.hubEstateId || undefined,
-          branchOrEstateName: r.branchOrEstateName,
-          branchCode: r.branchCode,
-          address: r.address,
-          city: r.city,
-          state: r.state,
-          totalUnitsOrHouses: r.totalUnitsOrHouses,
-          contactName: r.contactName,
-          contactEmail: r.contactEmail,
-          contactPhone: r.contactPhone,
-          onboardingStatus: r.onboardingStatus as ClientEstateOnboardingStatus,
-          createdAt: r.createdAt,
-          updatedAt: r.updatedAt,
-        };
-        merged.set(m.id, m);
-        this.estates.set(m.id, m);
-      }
+    const [rows, grants, contracts] = await Promise.all([
+      this.prisma?.isDbConnected
+        ? this.prisma.pscClientEstate
+            .findMany({ where: { pscId }, orderBy: { createdAt: 'desc' } })
+            .catch(() => [])
+        : Promise.resolve([]),
+      this.grantsPort
+        ? this.grantsPort.listGrantsForPsc(pscId).then((g) => g || [])
+        : Promise.resolve([]),
+      this.contractsService
+        ? this.contractsService.listContracts(pscId)
+        : Promise.resolve([]),
+    ]);
+
+    for (const r of rows) {
+      const m: ClientEstateRecord = {
+        id: r.id,
+        pscId: r.pscId,
+        clientId: r.clientId || undefined,
+        hubEstateId: r.hubEstateId || undefined,
+        branchOrEstateName: r.branchOrEstateName,
+        branchCode: r.branchCode,
+        address: r.address,
+        city: r.city,
+        state: r.state,
+        totalUnitsOrHouses: r.totalUnitsOrHouses,
+        contactName: r.contactName,
+        contactEmail: r.contactEmail,
+        contactPhone: r.contactPhone,
+        onboardingStatus: r.onboardingStatus as ClientEstateOnboardingStatus,
+        createdAt: r.createdAt,
+        updatedAt: r.updatedAt,
+      };
+      merged.set(m.id, m);
+      this.estates.set(m.id, m);
     }
+
     for (const e of this.estates.values()) {
       if (e.pscId === pscId && !merged.has(e.id)) merged.set(e.id, e);
     }
-
-    const grants = this.grantsPort
-      ? (await this.grantsPort.listGrantsForPsc(pscId)) || []
-      : [];
-    const contracts = this.contractsService
-      ? await this.contractsService.listContracts(pscId)
-      : [];
 
     return Array.from(merged.values()).map((est) => {
       const linkedGrant = est.hubEstateId
@@ -491,10 +532,38 @@ export class ClientCrmService {
   }
 
   async getClientEstate(pscId: string, id: string) {
-    const all = await this.listClientEstates(pscId);
-    const match = all.find((e) => e.id === id);
-    if (!match) throw new NotFoundException(`Client estate ${id} not found`);
-    return match;
+    const cached = this.estates.get(id);
+    if (cached && cached.pscId === pscId) {
+      return cached;
+    }
+    if (this.prisma?.isDbConnected) {
+      const r = await this.prisma.pscClientEstate
+        .findFirst({ where: { id, pscId } })
+        .catch(() => null);
+      if (r) {
+        const m: ClientEstateRecord = {
+          id: r.id,
+          pscId: r.pscId,
+          clientId: r.clientId || undefined,
+          hubEstateId: r.hubEstateId || undefined,
+          branchOrEstateName: r.branchOrEstateName,
+          branchCode: r.branchCode,
+          address: r.address,
+          city: r.city,
+          state: r.state,
+          totalUnitsOrHouses: r.totalUnitsOrHouses,
+          contactName: r.contactName,
+          contactEmail: r.contactEmail,
+          contactPhone: r.contactPhone,
+          onboardingStatus: r.onboardingStatus as ClientEstateOnboardingStatus,
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt,
+        };
+        this.estates.set(m.id, m);
+        return m;
+      }
+    }
+    throw new NotFoundException(`Client estate ${id} not found`);
   }
 
   async updateClientEstate(
@@ -552,7 +621,15 @@ export class ClientCrmService {
     const merged = new Map<string, ClientCommRecord>();
     if (this.prisma?.isDbConnected) {
       const rows = await this.prisma.pscClientCommunication
-        .findMany({ where: { pscId }, orderBy: { createdAt: 'desc' } })
+        .findMany({
+          where: {
+            pscId,
+            ...(filters?.clientId ? { clientId: filters.clientId } : {}),
+            ...(filters?.estateId ? { estateId: filters.estateId } : {}),
+            ...(filters?.channel ? { channel: filters.channel } : {}),
+          },
+          orderBy: { createdAt: 'desc' },
+        })
         .catch(() => []);
       for (const r of rows) {
         const m: ClientCommRecord = {
@@ -578,18 +655,16 @@ export class ClientCrmService {
         this.comms.set(m.id, m);
       }
     }
+
     for (const c of this.comms.values()) {
-      if (c.pscId === pscId && !merged.has(c.id)) merged.set(c.id, c);
+      if (c.pscId !== pscId || merged.has(c.id)) continue;
+      if (filters?.clientId && c.clientId !== filters.clientId) continue;
+      if (filters?.estateId && c.estateId !== filters.estateId) continue;
+      if (filters?.channel && c.channel !== filters.channel) continue;
+      merged.set(c.id, c);
     }
 
-    let items = Array.from(merged.values());
-    if (filters?.clientId)
-      items = items.filter((c) => c.clientId === filters.clientId);
-    if (filters?.estateId)
-      items = items.filter((c) => c.estateId === filters.estateId);
-    if (filters?.channel)
-      items = items.filter((c) => c.channel === filters.channel);
-    return items.sort(
+    return Array.from(merged.values()).sort(
       (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
     );
   }
@@ -648,9 +723,35 @@ export class ClientCrmService {
     id: string,
     dto: UpdateClientCommDto,
   ): Promise<ClientCommRecord> {
-    const all = await this.listComms(pscId);
-    const existing = all.find((c) => c.id === id);
-    if (!existing)
+    let existing = this.comms.get(id);
+    if ((!existing || existing.pscId !== pscId) && this.prisma?.isDbConnected) {
+      const r = await this.prisma.pscClientCommunication
+        .findFirst({ where: { id, pscId } })
+        .catch(() => null);
+      if (r) {
+        existing = {
+          id: r.id,
+          pscId: r.pscId,
+          clientId: r.clientId || undefined,
+          estateId: r.estateId || undefined,
+          channel: r.channel as CommChannel,
+          direction: r.direction as CommDirection,
+          subject: r.subject,
+          summary: r.summary,
+          contactPersonName: r.contactPersonName,
+          loggedByUserId: r.loggedByUserId,
+          followUpDate: r.followUpDate || undefined,
+          followUpCompleted: Boolean(r.followUpCompleted),
+          attachmentUrls: Array.isArray(r.attachmentUrls)
+            ? (r.attachmentUrls as string[])
+            : [],
+          createdAt: r.createdAt,
+          updatedAt: r.updatedAt,
+        };
+        this.comms.set(existing.id, existing);
+      }
+    }
+    if (!existing || existing.pscId !== pscId)
       throw new NotFoundException(`Communication log ${id} not found`);
 
     const updated: ClientCommRecord = {
@@ -690,6 +791,8 @@ export class ClientCrmService {
           where: {
             ...(filters.pscId ? { pscId: filters.pscId } : {}),
             ...(filters.estateId ? { estateId: filters.estateId } : {}),
+            ...(filters.clientId ? { clientId: filters.clientId } : {}),
+            ...(filters.period ? { period: filters.period } : {}),
           },
           orderBy: { createdAt: 'desc' },
         })
@@ -723,17 +826,17 @@ export class ClientCrmService {
     }
 
     for (const r of this.ratings.values()) {
+      if (merged.has(r.id)) continue;
       if (filters.pscId && r.pscId !== filters.pscId) continue;
       if (filters.estateId && r.estateId !== filters.estateId) continue;
-      if (!merged.has(r.id)) merged.set(r.id, r);
+      if (filters.clientId && r.clientId !== filters.clientId) continue;
+      if (filters.period && r.period !== filters.period) continue;
+      merged.set(r.id, r);
     }
 
-    let items = Array.from(merged.values());
-    if (filters.clientId)
-      items = items.filter((r) => r.clientId === filters.clientId);
-    if (filters.period) items = items.filter((r) => r.period === filters.period);
-
-    items.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    const items = Array.from(merged.values()).sort(
+      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+    );
 
     const distribution: Record<string, number> = {
       '1': 0,

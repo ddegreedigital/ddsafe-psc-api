@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import * as crypto from 'crypto';
+import { TtlCache } from '../../../common/cache/ttl-cache';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { EstateGrant, IGrantsPort } from '../interfaces/grants-port.interface';
 import {
@@ -13,8 +14,16 @@ import { GrantStatus } from '../../../common/enums/status.enum';
 export class PrismaGrantsService implements IGrantsPort {
   // Local fallback store for offline tests
   private localGrants: Map<string, EstateGrant> = new Map();
+  private readonly grantsByPscCache = new TtlCache<string, EstateGrant[]>(
+    500,
+    15_000,
+  );
+  private readonly grantsCacheTtlMs: number;
 
   constructor(private readonly prisma: PrismaService) {
+    const rawTtl = Number(process.env.GRANTS_CACHE_TTL_MS ?? '15000');
+    this.grantsCacheTtlMs =
+      Number.isFinite(rawTtl) && rawTtl >= 0 ? rawTtl : 15_000;
     const defaultGrant: EstateGrant = {
       id: 'grant-oderasafe-001',
       pscId: 'psc-secureforce-001',
@@ -35,47 +44,37 @@ export class PrismaGrantsService implements IGrantsPort {
   }
 
   async findActiveGrant(pscId: string, estateId: string): Promise<EstateGrant | null> {
-    if (this.prisma.isDbConnected) {
-      try {
-        const grant = await this.prisma.pscEstateGrant.findFirst({
-          where: {
-            pscId,
-            estateId,
-            status: 'ACTIVE',
-            expiresAt: { gt: new Date() },
-          },
-          orderBy: { createdAt: 'desc' },
-        });
-        return grant ? this.mapToDomain(grant) : null;
-      } catch {
-        // Fallback to local
-      }
-    }
-
+    const grants = await this.listGrantsForPsc(pscId);
     const now = new Date();
-    const activeGrants = Array.from(this.localGrants.values())
-      .filter(
+
+    return (
+      grants.find(
         (grant) =>
           grant.pscId === pscId &&
           grant.estateId === estateId &&
           grant.status === GrantStatus.ACTIVE &&
+          !grant.revokedAt &&
           new Date(grant.expiresAt) > now,
-      )
-      .sort(
-        (a, b) =>
-          new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      );
-    return activeGrants[0] || null;
+      ) || null
+    );
   }
 
   async findGrantByEstate(estateId: string, pscId?: string): Promise<EstateGrant | null> {
+    if (pscId) {
+      const grants = await this.listGrantsForPsc(pscId);
+      const matching = grants
+        .filter((g) => g.estateId === estateId)
+        .sort(
+          (a, b) =>
+            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
+        );
+      return matching[0] || null;
+    }
+
     if (this.prisma.isDbConnected) {
       try {
         const grant = await this.prisma.pscEstateGrant.findFirst({
-          where: {
-            estateId,
-            ...(pscId ? { pscId } : {}),
-          },
+          where: { estateId },
           orderBy: { createdAt: 'desc' },
         });
         return grant ? this.mapToDomain(grant) : null;
@@ -85,22 +84,35 @@ export class PrismaGrantsService implements IGrantsPort {
     }
 
     const estateGrants = Array.from(this.localGrants.values())
-      .filter((g) => g.estateId === estateId && (!pscId || g.pscId === pscId))
+      .filter((g) => g.estateId === estateId)
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     return estateGrants[0] || null;
   }
 
   async listGrantsForPsc(pscId: string): Promise<EstateGrant[]> {
     if (this.prisma.isDbConnected) {
-      try {
-        const grants = await this.prisma.pscEstateGrant.findMany({
-          where: { pscId },
-          orderBy: { createdAt: 'desc' },
-        });
-        return grants.map((g) => this.mapToDomain(g));
-      } catch {
-        // Fallback to local
+      const loadFromDb = async () => {
+        try {
+          const grants = await this.prisma.pscEstateGrant.findMany({
+            where: { pscId },
+            orderBy: { createdAt: 'desc' },
+          });
+          return grants.map((g) => this.mapToDomain(g));
+        } catch {
+          return Array.from(this.localGrants.values()).filter(
+            (g) => g.pscId === pscId,
+          );
+        }
+      };
+
+      if (this.grantsCacheTtlMs <= 0) {
+        return loadFromDb();
       }
+      return this.grantsByPscCache.getOrLoad(
+        pscId,
+        loadFromDb,
+        this.grantsCacheTtlMs,
+      );
     }
 
     return Array.from(this.localGrants.values()).filter((g) => g.pscId === pscId);
@@ -119,6 +131,7 @@ export class PrismaGrantsService implements IGrantsPort {
       createdAt: new Date(),
     };
     this.localGrants.set(id, newGrant);
+    this.grantsByPscCache.delete(grantData.pscId);
 
     if (this.prisma.isDbConnected) {
       try {
@@ -149,6 +162,7 @@ export class PrismaGrantsService implements IGrantsPort {
       local.status = GrantStatus.REVOKED;
       local.revokedAt = new Date();
       this.localGrants.set(grantId, local);
+      this.grantsByPscCache.delete(local.pscId);
     }
 
     if (this.prisma.isDbConnected) {
@@ -162,9 +176,11 @@ export class PrismaGrantsService implements IGrantsPort {
             revocationReason: reason,
           },
         });
-        return this.mapToDomain(updated);
+        const mapped = this.mapToDomain(updated);
+        this.grantsByPscCache.delete(mapped.pscId);
+        return mapped;
       } catch {
-        // Fallback returns local
+        this.grantsByPscCache.clear();
       }
     }
 
@@ -179,6 +195,7 @@ export class PrismaGrantsService implements IGrantsPort {
     if (local) {
       local.expiresAt = newExpiresAt;
       this.localGrants.set(grantId, local);
+      this.grantsByPscCache.delete(local.pscId);
     }
 
     if (this.prisma.isDbConnected) {
@@ -187,9 +204,11 @@ export class PrismaGrantsService implements IGrantsPort {
           where: { id: grantId },
           data: { expiresAt: newExpiresAt },
         });
-        return this.mapToDomain(updated);
+        const mapped = this.mapToDomain(updated);
+        this.grantsByPscCache.delete(mapped.pscId);
+        return mapped;
       } catch {
-        // Fallback returns local
+        this.grantsByPscCache.clear();
       }
     }
 

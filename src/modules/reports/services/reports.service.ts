@@ -124,22 +124,54 @@ export class ReportsService {
       );
     }
 
-    // 2. Fetch contract for reference & SLA thresholds
-    const contracts = await this.contractsService.listContracts(pscId, dto.estateId);
-    const contract = contracts.find((c) => c.id === grant.contractId) || contracts[0];
-    const contractRef = contract ? contract.contractReference : 'CNT-DIRECT-001';
-
+    // 2 & 3. Fetch contract & operational records in parallel
     const startDate = new Date(dto.startDate);
     const endDate = new Date(dto.endDate);
 
-    // 3. Aggregate real operational records (shifts, patrol scans, incidents, audits)
-    const shifts = this.rosterService
-      ? await this.rosterService.listAssignments(pscId, {
-          estateId: dto.estateId,
-          startDate: dto.startDate,
-          endDate: dto.endDate,
-        })
-      : [];
+    const [
+      contracts,
+      shifts,
+      audits,
+      [hubScansCount, missedPatrolCount],
+      allEvents,
+    ] = await Promise.all([
+      this.contractsService.listContracts(pscId, dto.estateId),
+      this.rosterService
+        ? this.rosterService.listAssignments(pscId, {
+            estateId: dto.estateId,
+            startDate: dto.startDate,
+            endDate: dto.endDate,
+          })
+        : Promise.resolve([]),
+      this.auditsService
+        ? this.auditsService.listAudits(pscId, dto.estateId)
+        : Promise.resolve([]),
+      this.prisma?.isDbConnected
+        ? Promise.all([
+            this.prisma.patrolScan.count({
+              where: {
+                estateId: dto.estateId,
+                scannedAt: { gte: startDate, lte: endDate },
+              },
+            }),
+            this.prisma.patrolAlert.count({
+              where: {
+                estateId: dto.estateId,
+                resolved: false,
+                createdAt: { gte: startDate, lte: endDate },
+              },
+            }),
+          ]).catch(() => [0, 0] as [number, number])
+        : Promise.resolve([0, 0] as [number, number]),
+      this.incidentsService
+        ? this.incidentsService.listIncidents(pscId, dto.estateId)
+        : Promise.resolve([]),
+    ]);
+
+    const contract =
+      contracts.find((c) => c.id === grant.contractId) || contracts[0];
+    const contractRef = contract ? contract.contractReference : 'CNT-DIRECT-001';
+
     const nonReplacedShifts = shifts.filter(
       (s) => s.assignmentStatus !== AssignmentStatus.REPLACED,
     );
@@ -153,10 +185,6 @@ export class ReportsService {
     const completedShifts = nonReplacedShifts.filter(
       (s) => s.assignmentStatus !== AssignmentStatus.NO_SHOW,
     ).length;
-
-    const audits = this.auditsService
-      ? await this.auditsService.listAudits(pscId, dto.estateId)
-      : [];
 
     const attendanceSlaPercent =
       totalScheduledShifts > 0
@@ -173,29 +201,6 @@ export class ReportsService {
       (sum, s) => sum + (s.patrolScans?.length || 0),
       0,
     );
-    let hubScansCount = 0;
-    let missedPatrolCount = 0;
-    if (this.prisma?.isDbConnected) {
-      try {
-        [hubScansCount, missedPatrolCount] = await Promise.all([
-          this.prisma.patrolScan.count({
-            where: {
-              estateId: dto.estateId,
-              scannedAt: { gte: startDate, lte: endDate },
-            },
-          }),
-          this.prisma.patrolAlert.count({
-            where: {
-              estateId: dto.estateId,
-              resolved: false,
-              createdAt: { gte: startDate, lte: endDate },
-            },
-          }),
-        ]);
-      } catch {
-        // Fallback when Hub patrol records are unavailable
-      }
-    }
 
     const totalPatrolCheckpointsScanned = shiftScansCount + hubScansCount;
     const totalPatrolCheckpointsExpected =
@@ -215,9 +220,6 @@ export class ReportsService {
             ) / 10
           : 100;
 
-    const allEvents = this.incidentsService
-      ? await this.incidentsService.listIncidents(pscId, dto.estateId)
-      : [];
     const periodEvents = allEvents.filter((e) => {
       const created = new Date(e.createdAt);
       return created >= startDate && created <= endDate;

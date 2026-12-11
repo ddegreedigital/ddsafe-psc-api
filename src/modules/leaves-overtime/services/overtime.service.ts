@@ -101,29 +101,63 @@ export class OvertimeService {
     );
   }
 
+  private buildPeriodRange(period: string): { gte: Date; lt: Date } | null {
+    const match = /^(\d{4})-(\d{2})$/.exec(period.trim());
+    if (!match) return null;
+    const year = Number(match[1]);
+    const month = Number(match[2]) - 1;
+    return {
+      gte: new Date(Date.UTC(year, month, 1)),
+      lt: new Date(Date.UTC(year, month + 1, 1)),
+    };
+  }
+
   async listOvertime(
     pscId: string,
     query: QueryOvertimeDto,
   ): Promise<OvertimeRequestRecord[]> {
-    let items = await this.loadAllForPsc(pscId);
-    if (query.guardId) {
-      items = items.filter((o) => o.guardId === query.guardId);
+    const merged = new Map<string, OvertimeRequestRecord>();
+    if (this.prisma?.isDbConnected) {
+      try {
+        const where: Record<string, any> = { pscId };
+        if (query.guardId) where.guardId = query.guardId;
+        if (query.estateId) where.estateId = query.estateId;
+        if (query.status) where.status = query.status;
+        if (query.unpaidOnly) where.payrollRunId = null;
+        if (query.period) {
+          const range = this.buildPeriodRange(query.period);
+          if (range) where.workDate = range;
+        }
+
+        const rows = await this.prisma.pscOvertimeRequest.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+        });
+        for (const r of rows) {
+          const mapped = this.mapFromDb(r);
+          merged.set(mapped.id, mapped);
+          this.overtimeEntries.set(mapped.id, mapped);
+        }
+      } catch {
+        // Fallback to in-memory
+      }
     }
-    if (query.estateId) {
-      items = items.filter((o) => o.estateId === query.estateId);
+
+    for (const o of this.overtimeEntries.values()) {
+      if (o.pscId !== pscId || merged.has(o.id)) continue;
+      if (query.guardId && o.guardId !== query.guardId) continue;
+      if (query.estateId && o.estateId !== query.estateId) continue;
+      if (query.status && o.status !== query.status) continue;
+      if (query.unpaidOnly && o.payrollRunId) continue;
+      if (query.period && o.workDate.toISOString().slice(0, 7) !== query.period) {
+        continue;
+      }
+      merged.set(o.id, o);
     }
-    if (query.status) {
-      items = items.filter((o) => o.status === query.status);
-    }
-    if (query.unpaidOnly) {
-      items = items.filter((o) => !o.payrollRunId);
-    }
-    if (query.period) {
-      items = items.filter(
-        (o) => o.workDate.toISOString().slice(0, 7) === query.period,
-      );
-    }
-    return items;
+
+    return Array.from(merged.values()).sort(
+      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+    );
   }
 
   async createOvertime(
@@ -300,6 +334,33 @@ export class OvertimeService {
     pscId: string,
     period: string,
   ): Promise<OvertimeRequestRecord[]> {
+    if (this.prisma?.isDbConnected) {
+      try {
+        const range = this.buildPeriodRange(period);
+        const rows = await this.prisma.pscOvertimeRequest.findMany({
+          where: {
+            pscId,
+            status: ApprovalStatus.APPROVED,
+            payrollRunId: null,
+            ...(range ? { workDate: range } : {}),
+          },
+          orderBy: { createdAt: 'desc' },
+        });
+        const mapped = rows.map((r) => {
+          const item = this.mapFromDb(r);
+          this.overtimeEntries.set(item.id, item);
+          return item;
+        });
+        return range
+          ? mapped
+          : mapped.filter(
+              (o) => o.workDate.toISOString().slice(0, 7) === period,
+            );
+      } catch {
+        // Fallback to in-memory
+      }
+    }
+
     const all = await this.loadAllForPsc(pscId);
     return all.filter(
       (o) =>

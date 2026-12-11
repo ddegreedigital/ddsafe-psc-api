@@ -267,14 +267,36 @@ export class WelfareService {
     pscId: string,
     filters?: { guardId?: string; status?: string },
   ) {
-    let items = await this.loadMedicalForPsc(pscId);
-    if (filters?.guardId) {
-      items = items.filter((m) => m.guardId === filters.guardId);
+    const merged = new Map<string, MedicalIncidentRecord>();
+    if (this.prisma?.isDbConnected) {
+      try {
+        const where: Record<string, any> = { pscId };
+        if (filters?.guardId) where.guardId = filters.guardId;
+        if (filters?.status) where.status = filters.status;
+        const rows = await this.prisma.pscMedicalIncident.findMany({
+          where,
+          orderBy: { occurredAt: 'desc' },
+        });
+        for (const r of rows) {
+          const m = this.mapMedicalFromDb(r);
+          merged.set(m.id, m);
+          this.medicalIncidents.set(m.id, m);
+        }
+      } catch {
+        // Fallback
+      }
     }
-    if (filters?.status) {
-      items = items.filter((m) => m.status === filters.status);
+
+    for (const m of this.medicalIncidents.values()) {
+      if (m.pscId !== pscId || merged.has(m.id)) continue;
+      if (filters?.guardId && m.guardId !== filters.guardId) continue;
+      if (filters?.status && m.status !== filters.status) continue;
+      merged.set(m.id, m);
     }
-    return items;
+
+    return Array.from(merged.values()).sort(
+      (a, b) => b.occurredAt.getTime() - a.occurredAt.getTime(),
+    );
   }
 
   async createMedicalIncident(
@@ -414,14 +436,36 @@ export class WelfareService {
     pscId: string,
     filters?: { category?: string; status?: string },
   ) {
-    let items = await this.loadComplaintsForPsc(pscId);
-    if (filters?.category) {
-      items = items.filter((c) => c.category === filters.category);
+    const merged = new Map<string, WelfareComplaintRecord>();
+    if (this.prisma?.isDbConnected) {
+      try {
+        const where: Record<string, any> = { pscId };
+        if (filters?.category) where.category = filters.category;
+        if (filters?.status) where.status = filters.status;
+        const rows = await this.prisma.pscWelfareComplaint.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+        });
+        for (const r of rows) {
+          const c = this.mapComplaintFromDb(r);
+          merged.set(c.id, c);
+          this.complaints.set(c.id, c);
+        }
+      } catch {
+        // Fallback
+      }
     }
-    if (filters?.status) {
-      items = items.filter((c) => c.status === filters.status);
+
+    for (const c of this.complaints.values()) {
+      if (c.pscId !== pscId || merged.has(c.id)) continue;
+      if (filters?.category && c.category !== filters.category) continue;
+      if (filters?.status && c.status !== filters.status) continue;
+      merged.set(c.id, c);
     }
-    return items;
+
+    return Array.from(merged.values()).sort(
+      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+    );
   }
 
   async createComplaint(

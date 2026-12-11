@@ -56,40 +56,95 @@ export class PortfolioService {
         new Date(g.expiresAt) > now,
     );
 
-    // 3. For each authorized estate, compile real operational summary metrics
-    const summaries: PortfolioEstateSummary[] = [];
+    if (activeGrants.length === 0) {
+      return [];
+    }
 
-    for (const grant of activeGrants) {
-      let estateName =
-        grant.estateId === 'estate-oderasafe'
-          ? 'OderaSafe Estate'
-          : `Estate ${grant.estateId}`;
-      if (this.prisma?.isDbConnected) {
-        try {
-          const estate = await this.prisma.estate.findUnique({
-            where: { id: grant.estateId },
-            select: { name: true },
-          });
-          if (estate?.name) {
-            estateName = estate.name;
-          }
-        } catch {
-          // Fallback to default label
-        }
+    const estateIds = Array.from(new Set(activeGrants.map((g) => g.estateId)));
+    const hasGuardsScope = activeGrants.some((g) =>
+      g.scopes.includes(GrantScope.GUARDS),
+    );
+    const hasIncidentsOrSosScope = activeGrants.some(
+      (g) =>
+        g.scopes.includes(GrantScope.INCIDENTS) ||
+        g.scopes.includes(GrantScope.SOS_LOCATION),
+    );
+
+    // 3. Batch-fetch all required operational datasets in one parallel wave
+    const [estates, allContracts, allShifts, allAudits, allEvents] =
+      await Promise.all([
+        this.prisma?.isDbConnected
+          ? this.prisma.estate
+              .findMany({
+                where: { id: { in: estateIds } },
+                select: { id: true, name: true },
+              })
+              .catch(() => [])
+          : Promise.resolve([]),
+        this.contractsService
+          ? this.contractsService.listContracts(pscId)
+          : Promise.resolve([]),
+        this.rosterService && hasGuardsScope
+          ? this.rosterService.listAssignments(pscId, {})
+          : Promise.resolve([]),
+        this.auditsService
+          ? this.auditsService.listAudits(pscId)
+          : Promise.resolve([]),
+        this.incidentsService && hasIncidentsOrSosScope
+          ? this.incidentsService.listIncidents(pscId)
+          : Promise.resolve([]),
+      ]);
+
+    const estateNameById = new Map<string, string>();
+    for (const est of estates) {
+      if (est.name) {
+        estateNameById.set(est.id, est.name);
       }
+    }
 
-      const contracts = this.contractsService
-        ? await this.contractsService.listContracts(pscId, grant.estateId)
-        : [];
+    const contractsByEstate = new Map<string, typeof allContracts>();
+    for (const c of allContracts) {
+      const bucket = contractsByEstate.get(c.estateId);
+      if (bucket) bucket.push(c);
+      else contractsByEstate.set(c.estateId, [c]);
+    }
+
+    const shiftsByEstate = new Map<string, typeof allShifts>();
+    for (const s of allShifts) {
+      const bucket = shiftsByEstate.get(s.estateId);
+      if (bucket) bucket.push(s);
+      else shiftsByEstate.set(s.estateId, [s]);
+    }
+
+    const auditsByEstate = new Map<string, typeof allAudits>();
+    for (const a of allAudits) {
+      const bucket = auditsByEstate.get(a.estateId);
+      if (bucket) bucket.push(a);
+      else auditsByEstate.set(a.estateId, [a]);
+    }
+
+    const eventsByEstate = new Map<string, typeof allEvents>();
+    for (const ev of allEvents) {
+      const bucket = eventsByEstate.get(ev.estateId);
+      if (bucket) bucket.push(ev);
+      else eventsByEstate.set(ev.estateId, [ev]);
+    }
+
+    // 4. Compile operational summary metrics per authorized estate in memory
+    return activeGrants.map((grant) => {
+      const estateName =
+        estateNameById.get(grant.estateId) ||
+        (grant.estateId === 'estate-oderasafe'
+          ? 'OderaSafe Estate'
+          : `Estate ${grant.estateId}`);
+
+      const contracts = contractsByEstate.get(grant.estateId) || [];
       const contract =
         contracts.find((c) => c.id === grant.contractId) || contracts[0];
 
-      const shifts =
-        this.rosterService && grant.scopes.includes(GrantScope.GUARDS)
-          ? await this.rosterService.listAssignments(pscId, {
-              estateId: grant.estateId,
-            })
-          : [];
+      const shifts = grant.scopes.includes(GrantScope.GUARDS)
+        ? shiftsByEstate.get(grant.estateId) || []
+        : [];
       const nonReplacedShifts = shifts.filter(
         (s) => s.assignmentStatus !== AssignmentStatus.REPLACED,
       );
@@ -103,9 +158,7 @@ export class PortfolioService {
             10
           : 0;
 
-      const audits = this.auditsService
-        ? await this.auditsService.listAudits(pscId, grant.estateId)
-        : [];
+      const audits = auditsByEstate.get(grant.estateId) || [];
       const patrolCompliancePercent = grant.scopes.includes(GrantScope.PATROL)
         ? audits.length > 0
           ? Math.round(
@@ -122,9 +175,7 @@ export class PortfolioService {
         0,
       );
 
-      const allIncidents = this.incidentsService
-        ? await this.incidentsService.listIncidents(pscId, grant.estateId)
-        : [];
+      const allIncidents = eventsByEstate.get(grant.estateId) || [];
       const activeIncidentsCount = grant.scopes.includes(GrantScope.INCIDENTS)
         ? allIncidents.filter(
             (i) => !i.isSos && i.status !== IncidentStatus.RESOLVED,
@@ -136,7 +187,7 @@ export class PortfolioService {
           ).length
         : 0;
 
-      summaries.push({
+      return {
         estateId: grant.estateId,
         estateName,
         contractStatus: contract?.contractStatus || 'ACTIVE',
@@ -151,9 +202,7 @@ export class PortfolioService {
         activeSosCount,
         outstandingIssuesCount:
           openCorrectiveActions + activeIncidentsCount + activeSosCount,
-      });
-    }
-
-    return summaries;
+      };
+    });
   }
 }

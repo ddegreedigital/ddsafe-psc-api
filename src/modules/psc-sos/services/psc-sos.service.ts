@@ -397,10 +397,17 @@ export class PscSosService {
     );
 
     const visibleItems: PscSosInboxItem[] = [];
-    for (const item of candidates) {
-      const filtered = await this.filterItemByGrant(user, item, 'GET_INBOX');
-      if (filtered) {
-        visibleItems.push(filtered);
+    if (candidates.length > 0) {
+      await this.grantsPort.listGrantsForPsc(user.pscId!);
+      const filteredList = await Promise.all(
+        candidates.map((item) =>
+          this.filterItemByGrant(user, item, 'GET_INBOX'),
+        ),
+      );
+      for (const filtered of filteredList) {
+        if (filtered) {
+          visibleItems.push(filtered);
+        }
       }
     }
 
@@ -580,7 +587,10 @@ export class PscSosService {
       throw new ForbiddenException(roleDenialMessage);
     }
 
-    const company = await this.pscCompanyService.findById(user.pscId);
+    const [company, dbUser] = await Promise.all([
+      this.pscCompanyService.findById(user.pscId),
+      this.authService.findById(user.id),
+    ]);
     if (
       company.verificationStatus !== PscVerificationStatus.VERIFIED ||
       !company.isActivated
@@ -590,7 +600,6 @@ export class PscSosService {
       );
     }
 
-    const dbUser = await this.authService.findById(user.id);
     if (!dbUser || !dbUser.isActive || !allowedRoles.includes(dbUser.role)) {
       throw new ForbiddenException(
         'Access denied: PSC membership is suspended, revoked, or lacks required SOS role',

@@ -2311,6 +2311,8 @@ model PscGuard {
   shifts                    PscRosterShift[]
   @@unique([pscId, employeeReferenceNumber])
   @@index([pscId, isEligibleForDeployment])
+  @@index([pscId, createdAt])
+  @@index([pscId, employmentStatus])
 }
 
 model PscContract {
@@ -2342,6 +2344,8 @@ model PscContract {
   invoices                  PscInvoice[]
   @@unique([pscId, contractReference])
   @@index([pscId, estateId])
+  @@index([estateId, createdAt])
+  @@index([pscId, contractStatus, endDate])
 }
 
 model PscSite {
@@ -2361,6 +2365,7 @@ model PscSite {
   psc                 PscCompany    @relation(fields: [pscId], references: [id], onDelete: Cascade)
   contract            PscContract   @relation(fields: [contractId], references: [id], onDelete: Cascade)
   @@index([pscId, estateId])
+  @@index([pscId, createdAt])
 }
 
 model PscEstateGrant {
@@ -2383,6 +2388,8 @@ model PscEstateGrant {
   estate            Estate              @relation(fields: [estateId], references: [id], onDelete: Restrict)
   auditLogs         PscAccessAuditLog[]
   @@index([pscId, estateId, status])
+  @@index([pscId, createdAt])
+  @@index([estateId, createdAt])
 }
 
 model PscRosterShift {
@@ -2407,6 +2414,8 @@ model PscRosterShift {
   estate                Estate          @relation(fields: [estateId], references: [id], onDelete: Restrict)
   @@index([guardId, shiftStartTime, shiftEndTime])
   @@index([estateId, shiftStartTime])
+  @@index([pscId, estateId, shiftStartTime])
+  @@index([pscId, shiftStatus, shiftStartTime])
 }
 
 model PscIncidentDispatch {
@@ -2431,6 +2440,8 @@ model PscIncidentDispatch {
   psc                 PscCompany                @relation(fields: [pscId], references: [id], onDelete: Cascade)
   estate              Estate                    @relation(fields: [estateId], references: [id], onDelete: Restrict)
   @@index([pscId, estateId])
+  @@index([pscId, status, createdAt])
+  @@index([pscId, estateId, createdAt])
 }
 
 model PscAudit {
@@ -2450,6 +2461,7 @@ model PscAudit {
   psc                           PscCompany  @relation(fields: [pscId], references: [id], onDelete: Cascade)
   estate                        Estate      @relation(fields: [estateId], references: [id], onDelete: Restrict)
   @@index([pscId, estateId])
+  @@index([pscId, createdAt])
 }
 
 model PscReport {
@@ -2465,6 +2477,8 @@ model PscReport {
   psc             PscCompany  @relation(fields: [pscId], references: [id], onDelete: Cascade)
   estate          Estate      @relation(fields: [estateId], references: [id], onDelete: Restrict)
   @@index([pscId, estateId])
+  @@index([estateId, generatedAt])
+  @@index([pscId, generatedAt])
 }
 
 model PscInvoice {
@@ -2490,6 +2504,7 @@ model PscInvoice {
   estate            Estate            @relation(fields: [estateId], references: [id], onDelete: Restrict)
   @@unique([contractId, billingPeriod])
   @@index([pscId, estateId])
+  @@index([pscId, createdAt])
 }
 
 model PscAccessAuditLog {
@@ -2564,6 +2579,7 @@ model PscInspectorFeedback {
 
   @@index([pscId, estateId])
   @@index([pscId, status])
+  @@index([pscId, visitDate])
 }
 
 model PscCandidate {
@@ -3115,6 +3131,7 @@ model PscNotification {
 
   @@index([pscId, userId, isRead])
   @@index([pscId, estateId])
+  @@index([pscId, createdAt])
   @@index([createdAt])
 }
 

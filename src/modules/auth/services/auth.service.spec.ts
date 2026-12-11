@@ -502,4 +502,180 @@ describe('AuthService & IdentityClientService (Checkpoint 1: T1-T4)', () => {
     );
     expect(deactivated.isActive).toBe(false);
   });
+
+  it('authenticateTokenPayload caches principal & non-revoked checks and immediately rejects after revokeToken, logout, changePassword, or deactivateUser', async () => {
+    const dbUserRow = {
+      id: 'user-db-1',
+      pscId: 'psc-db-1',
+      identityId: 'ident-db-1',
+      fullName: 'Db Admin',
+      email: 'db.admin@secureforce.ng',
+      phone: '+2348000000001',
+      passwordHash: null,
+      jobTitle: 'Director',
+      role: 'PSC_SUPER_ADMIN',
+      estateId: null,
+      assignedSiteIds: [],
+      department: null,
+      passwordChangedAt: null as Date | null,
+      isActive: true,
+      termsAccepted: true,
+      privacyPolicyAccepted: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    const revokedFindFirst = jest.fn(async () => null);
+    const revokedUpsert = jest.fn(async () => ({}));
+    const pscUserFindFirst = jest.fn(async () => dbUserRow);
+    const pscUserFindUnique = jest.fn(async () => dbUserRow);
+    const pscUserUpdate = jest.fn(async ({ data }: any) => {
+      Object.assign(dbUserRow, data);
+      return dbUserRow;
+    });
+
+    const prismaDb = {
+      isDbConnected: true,
+      pscRevokedToken: {
+        findFirst: revokedFindFirst,
+        upsert: revokedUpsert,
+      },
+      pscUser: {
+        findFirst: pscUserFindFirst,
+        findUnique: pscUserFindUnique,
+        update: pscUserUpdate,
+      },
+    } as unknown as PrismaService;
+
+    const svc = new AuthService(
+      prismaDb,
+      identityClient,
+      configService,
+      mockEstateResolver,
+    );
+
+    const token1 = identityClient.signLocalToken({
+      sub: 'user-db-1',
+      email: 'db.admin@secureforce.ng',
+      aud: 'psc',
+      ptype: 'PSC_USER',
+      type: 'access',
+    });
+    const payload1 = await identityClient.verifyToken(token1, 'access', ['psc']);
+
+    // First call hits DB once for revocation and once for principal; second call hits caches (0 extra DB queries)
+    const p1 = await svc.authenticateTokenPayload(token1, payload1);
+    const p2 = await svc.authenticateTokenPayload(token1, payload1);
+    expect(p1.id).toBe('user-db-1');
+    expect(p2.id).toBe('user-db-1');
+    expect(revokedFindFirst).toHaveBeenCalledTimes(1);
+    expect(pscUserFindFirst).toHaveBeenCalledTimes(1);
+
+    // 1. Immediate rejection on revokeToken
+    await svc.revokeToken({
+      rawToken: token1,
+      jti: payload1.jti,
+      userId: 'user-db-1',
+      reason: 'TEST_REVOKE',
+    });
+    await expect(
+      svc.authenticateTokenPayload(token1, payload1),
+    ).rejects.toThrow(UnauthorizedException);
+
+    // 2. Immediate rejection on logout(allDevices: true)
+    const token2 = identityClient.signLocalToken({
+      sub: 'user-db-1',
+      email: 'db.admin@secureforce.ng',
+      aud: 'psc',
+      ptype: 'PSC_USER',
+      type: 'access',
+    });
+    const payload2 = await identityClient.verifyToken(token2, 'access', ['psc']);
+    await svc.authenticateTokenPayload(token2, payload2);
+    // Backdate iat so passwordCutoff (now) invalidates it immediately even within the same second
+    const olderPayload2 = { ...payload2, iat: payload2.iat! - 60 };
+    await svc.logout(p1, undefined, { allDevices: true });
+    await expect(
+      svc.authenticateTokenPayload(token2, olderPayload2),
+    ).rejects.toThrow(UnauthorizedException);
+
+    // 3. Immediate rejection on deactivateUser
+    const token3 = identityClient.signLocalToken({
+      sub: 'user-db-1',
+      email: 'db.admin@secureforce.ng',
+      aud: 'psc',
+      ptype: 'PSC_USER',
+      type: 'access',
+    });
+    const payload3 = await identityClient.verifyToken(token3, 'access', ['psc']);
+    await svc.authenticateTokenPayload(token3, payload3);
+    await svc.deactivateUser('psc-db-1', 'admin-other', 'user-db-1');
+    await expect(
+      svc.authenticateTokenPayload(token3, payload3),
+    ).rejects.toThrow(/deactivated/i);
+  });
+
+  it('disables token revocation caching when AUTH_REVOCATION_CACHE_TTL_MS is 0', async () => {
+    const dbUserRow = {
+      id: 'user-db-strict',
+      pscId: 'psc-db-1',
+      identityId: 'ident-db-strict',
+      fullName: 'Strict User',
+      email: 'strict@secureforce.ng',
+      phone: '+2348000000002',
+      passwordHash: null,
+      jobTitle: 'Admin',
+      role: 'PSC_ADMIN',
+      estateId: null,
+      assignedSiteIds: [],
+      department: null,
+      passwordChangedAt: null,
+      isActive: true,
+      termsAccepted: true,
+      privacyPolicyAccepted: true,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    const revokedFindFirst = jest.fn(async () => null);
+    const prismaDb = {
+      isDbConnected: true,
+      pscRevokedToken: {
+        findFirst: revokedFindFirst,
+      },
+      pscUser: {
+        findFirst: jest.fn(async () => dbUserRow),
+      },
+    } as unknown as PrismaService;
+
+    const strictConfig = new ConfigService({
+      NODE_ENV: 'test',
+      AUTH_LOCAL_FALLBACK_ENABLED: 'true',
+      IDENTITY_PRODUCT_AUDIENCE: 'psc',
+      JWT_SECRET: configService.get<string>('JWT_SECRET'),
+      AUTH_REVOCATION_CACHE_TTL_MS: '0',
+    });
+
+    const svc = new AuthService(
+      prismaDb,
+      identityClient,
+      strictConfig,
+      mockEstateResolver,
+    );
+
+    const token = identityClient.signLocalToken({
+      sub: 'user-db-strict',
+      email: 'strict@secureforce.ng',
+      aud: 'psc',
+      ptype: 'PSC_USER',
+      type: 'access',
+    });
+    const payload = await identityClient.verifyToken(token, 'access', ['psc']);
+
+    await svc.authenticateTokenPayload(token, payload);
+    await svc.authenticateTokenPayload(token, payload);
+    await svc.authenticateTokenPayload(token, payload);
+
+    expect(revokedFindFirst).toHaveBeenCalledTimes(3);
+  });
 });

@@ -88,6 +88,11 @@ export class IdentityClientService {
   private readonly kdfWaitQueue: Array<() => void> = [];
 
   private jwksCache: { keys: JwkKey[]; fetchedAt: number } | null = null;
+  private jwksPublicKeyCache: {
+    fetchedAt: number;
+    keys: Map<string, crypto.KeyObject>;
+  } | null = null;
+  private jwksRefreshPromise: Promise<void> | null = null;
   private readonly jwksCacheTtlMs = 15 * 60 * 1000; // 15 minutes
 
   constructor(private readonly configService: ConfigService) {
@@ -382,11 +387,7 @@ export class IdentityClientService {
 
     // 1. Verify cryptographic signature first
     if (header.alg === 'RS256') {
-      const jwk = await this.getSigningKey(header.kid);
-      const publicKey = crypto.createPublicKey({
-        key: jwk,
-        format: 'jwk',
-      });
+      const publicKey = await this.getSigningPublicKey(header.kid);
       const signature = Buffer.from(signatureB64, 'base64url');
       const isValid = crypto.verify(
         'RSA-SHA256',
@@ -730,6 +731,33 @@ export class IdentityClientService {
     return false;
   }
 
+  private async getSigningPublicKey(kid?: string): Promise<crypto.KeyObject> {
+    const jwk = await this.getSigningKey(kid);
+    const cacheStamp = this.jwksCache?.fetchedAt ?? 0;
+    const cacheKey = jwk.kid || kid || '__default__';
+
+    if (
+      !this.jwksPublicKeyCache ||
+      this.jwksPublicKeyCache.fetchedAt !== cacheStamp
+    ) {
+      this.jwksPublicKeyCache = {
+        fetchedAt: cacheStamp,
+        keys: new Map(),
+      };
+    }
+
+    let publicKey = this.jwksPublicKeyCache.keys.get(cacheKey);
+    if (!publicKey) {
+      publicKey = crypto.createPublicKey({
+        key: jwk,
+        format: 'jwk',
+      });
+      this.jwksPublicKeyCache.keys.set(cacheKey, publicKey);
+    }
+
+    return publicKey;
+  }
+
   private async getSigningKey(kid?: string): Promise<JwkKey> {
     const now = Date.now();
     if (!this.jwksCache || now - this.jwksCache.fetchedAt > this.jwksCacheTtlMs) {
@@ -752,28 +780,39 @@ export class IdentityClientService {
   }
 
   private async refreshJwks(): Promise<void> {
-    try {
-      const response = await fetch(this.jwksUri, {
-        method: 'GET',
-        headers: { Accept: 'application/json' },
-        signal: AbortSignal.timeout(this.requestTimeoutMs),
-      });
-      if (!response.ok) {
-        throw new Error(`HTTP ${response.status}`);
-      }
-      const body = (await response.json()) as { keys?: JwkKey[] };
-      if (!body.keys || !Array.isArray(body.keys) || body.keys.length === 0) {
-        throw new Error('JWKS response contained no keys');
-      }
-      this.jwksCache = {
-        keys: body.keys,
-        fetchedAt: Date.now(),
-      };
-    } catch (err) {
-      throw new BadGatewayException(
-        `Failed to fetch JWKS from DDSafe Identity Service (${this.jwksUri}): ${(err as Error).message}`,
-      );
+    if (this.jwksRefreshPromise) {
+      return this.jwksRefreshPromise;
     }
+
+    this.jwksRefreshPromise = (async () => {
+      try {
+        const response = await fetch(this.jwksUri, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: AbortSignal.timeout(this.requestTimeoutMs),
+        });
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const body = (await response.json()) as { keys?: JwkKey[] };
+        if (!body.keys || !Array.isArray(body.keys) || body.keys.length === 0) {
+          throw new Error('JWKS response contained no keys');
+        }
+        this.jwksCache = {
+          keys: body.keys,
+          fetchedAt: Date.now(),
+        };
+        this.jwksPublicKeyCache = null;
+      } catch (err) {
+        throw new BadGatewayException(
+          `Failed to fetch JWKS from DDSafe Identity Service (${this.jwksUri}): ${(err as Error).message}`,
+        );
+      } finally {
+        this.jwksRefreshPromise = null;
+      }
+    })();
+
+    return this.jwksRefreshPromise;
   }
 
   private async forwardRequest(

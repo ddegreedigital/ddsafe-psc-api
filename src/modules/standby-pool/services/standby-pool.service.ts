@@ -35,24 +35,25 @@ export class StandbyPoolService {
     pscId: string,
     query: QueryStandbyPoolDto,
   ): Promise<GuardProfile[]> {
-    // 1. Get all eligible guards in workforce pool
-    const { guards } = await this.workforceService.listGuards(pscId, {
-      isEligibleForDeployment: true,
-      limit: 100,
-    });
-
     if (!query.shiftStartTime || !query.shiftEndTime) {
+      const { guards } = await this.workforceService.listGuards(pscId, {
+        isEligibleForDeployment: true,
+        limit: 100,
+      });
       return guards;
     }
 
-    const start = new Date(query.shiftStartTime);
-    const end = new Date(query.shiftEndTime);
-
-    // 2. Filter out guards who have overlapping shifts scheduled
-    const allAssignments = await this.rosterService.listAssignments(pscId, {
-      startDate: query.shiftStartTime,
-      endDate: query.shiftEndTime,
-    });
+    // Fetch eligible guards and overlapping shift assignments in parallel
+    const [{ guards }, allAssignments] = await Promise.all([
+      this.workforceService.listGuards(pscId, {
+        isEligibleForDeployment: true,
+        limit: 100,
+      }),
+      this.rosterService.listAssignments(pscId, {
+        startDate: query.shiftStartTime,
+        endDate: query.shiftEndTime,
+      }),
+    ]);
 
     const busyGuardIds = new Set(
       allAssignments

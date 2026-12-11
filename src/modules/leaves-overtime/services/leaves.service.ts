@@ -126,37 +126,78 @@ export class LeavesService {
     pscId: string,
     query: QueryLeaveDto,
   ): Promise<LeaveRequestRecord[]> {
-    let items = await this.loadAllForPsc(pscId);
-    if (query.guardId) {
-      items = items.filter((l) => l.guardId === query.guardId);
+    const merged = new Map<string, LeaveRequestRecord>();
+    if (this.prisma?.isDbConnected) {
+      try {
+        const where: Record<string, any> = { pscId };
+        if (query.guardId) where.guardId = query.guardId;
+        if (query.leaveType) where.leaveType = query.leaveType;
+        if (query.status) where.status = query.status;
+        if (query.from) where.endDate = { gte: new Date(query.from) };
+        if (query.to) where.startDate = { lte: new Date(query.to) };
+
+        const rows = await this.prisma.pscLeaveRequest.findMany({
+          where,
+          orderBy: { createdAt: 'desc' },
+        });
+        for (const row of rows) {
+          const mapped = this.mapFromDb(row);
+          merged.set(mapped.id, mapped);
+          this.leaves.set(mapped.id, mapped);
+        }
+      } catch {
+        // Fallback to in-memory
+      }
     }
-    if (query.leaveType) {
-      items = items.filter((l) => l.leaveType === query.leaveType);
+
+    const fromDate = query.from ? new Date(query.from) : undefined;
+    const toDate = query.to ? new Date(query.to) : undefined;
+    for (const l of this.leaves.values()) {
+      if (l.pscId !== pscId || merged.has(l.id)) continue;
+      if (query.guardId && l.guardId !== query.guardId) continue;
+      if (query.leaveType && l.leaveType !== query.leaveType) continue;
+      if (query.status && l.status !== query.status) continue;
+      if (fromDate && new Date(l.endDate) < fromDate) continue;
+      if (toDate && new Date(l.startDate) > toDate) continue;
+      merged.set(l.id, l);
     }
-    if (query.status) {
-      items = items.filter((l) => l.status === query.status);
-    }
-    if (query.from) {
-      const fromDate = new Date(query.from);
-      items = items.filter((l) => new Date(l.endDate) >= fromDate);
-    }
-    if (query.to) {
-      const toDate = new Date(query.to);
-      items = items.filter((l) => new Date(l.startDate) <= toDate);
-    }
-    return items;
+
+    return Array.from(merged.values()).sort(
+      (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+    );
   }
 
   async getBalancesForGuard(pscId: string, guardId: string, year?: number) {
-    await this.workforceService.findById(pscId, guardId);
     const targetYear = year || new Date().getUTCFullYear();
-    const allLeaves = await this.loadAllForPsc(pscId);
-    const approvedInYear = allLeaves.filter(
-      (l) =>
-        l.guardId === guardId &&
-        l.status === ApprovalStatus.APPROVED &&
-        new Date(l.startDate).getUTCFullYear() === targetYear,
-    );
+    let approvedInYear: LeaveRequestRecord[];
+
+    if (this.prisma?.isDbConnected) {
+      const yearStart = new Date(Date.UTC(targetYear, 0, 1));
+      const nextYearStart = new Date(Date.UTC(targetYear + 1, 0, 1));
+      const [, rows] = await Promise.all([
+        this.workforceService.findById(pscId, guardId),
+        this.prisma.pscLeaveRequest
+          .findMany({
+            where: {
+              pscId,
+              guardId,
+              status: ApprovalStatus.APPROVED,
+              startDate: { gte: yearStart, lt: nextYearStart },
+            },
+          })
+          .catch(() => []),
+      ]);
+      approvedInYear = rows.map((r) => this.mapFromDb(r));
+    } else {
+      await this.workforceService.findById(pscId, guardId);
+      const allLeaves = await this.loadAllForPsc(pscId);
+      approvedInYear = allLeaves.filter(
+        (l) =>
+          l.guardId === guardId &&
+          l.status === ApprovalStatus.APPROVED &&
+          new Date(l.startDate).getUTCFullYear() === targetYear,
+      );
+    }
 
     const balances: Record<
       string,

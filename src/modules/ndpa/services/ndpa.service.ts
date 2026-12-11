@@ -206,6 +206,8 @@ export class NdpaService {
       }
     }
 
+    const missingRows: NdpaChecklistItemRecord[] = [];
+
     for (const control of STANDARD_NDPA_CONTROLS) {
       const memKey = this.checklistMapKey(pscId, control.itemKey);
       const inMem = this.checklistItems.get(memKey);
@@ -230,22 +232,24 @@ export class NdpaService {
         };
         existing.set(control.itemKey, seeded);
         this.checklistItems.set(memKey, seeded);
-
-        if (this.prisma?.isDbConnected) {
-          await this.prisma.pscNdpaChecklistItem
-            .create({
-              data: {
-                id,
-                pscId,
-                itemKey: seeded.itemKey,
-                title: seeded.title,
-                ndpaSectionRef: seeded.ndpaSectionRef,
-                status: seeded.status,
-              },
-            })
-            .catch(() => {});
-        }
+        missingRows.push(seeded);
       }
+    }
+
+    if (missingRows.length > 0 && this.prisma?.isDbConnected) {
+      await this.prisma.pscNdpaChecklistItem
+        .createMany({
+          data: missingRows.map((seeded) => ({
+            id: seeded.id,
+            pscId,
+            itemKey: seeded.itemKey,
+            title: seeded.title,
+            ndpaSectionRef: seeded.ndpaSectionRef,
+            status: seeded.status,
+          })),
+          skipDuplicates: true,
+        })
+        .catch(() => {});
     }
 
     return STANDARD_NDPA_CONTROLS.map((c) => existing.get(c.itemKey)!);

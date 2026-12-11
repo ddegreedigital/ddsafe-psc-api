@@ -11,6 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import * as crypto from 'crypto';
 import { NotificationEvents } from '../../notifications/events/notification-events';
+import { TtlCache } from '../../../common/cache/ttl-cache';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { AuthService } from '../../auth/services/auth.service';
 import {
@@ -75,6 +76,7 @@ export interface PscCompany {
 export class PscCompanyService {
   private readonly logger = new Logger(PscCompanyService.name);
   private companies: Map<string, PscCompany> = new Map();
+  private readonly companyCache = new TtlCache<string, PscCompany>(500, 30_000);
   private companyMeta: Map<
     string,
     {
@@ -378,6 +380,7 @@ export class PscCompanyService {
       company.activeEstateCount >= this.minQualifyingEstates;
 
     this.companies.set(pscId, company);
+    this.companyCache.delete(pscId);
 
     if (this.prisma.isDbConnected) {
       await this.prisma.pscCompany.update({
@@ -482,6 +485,7 @@ export class PscCompanyService {
           company.activeEstateCount >= this.minQualifyingEstates;
 
         this.companies.set(company.id, company);
+        this.companyCache.delete(company.id);
 
         if (this.prisma.isDbConnected) {
           await this.prisma.pscCompany.update({
@@ -527,6 +531,7 @@ export class PscCompanyService {
     const company = await this.findById(pscId);
     company.verificationStatus = status;
     this.companies.set(pscId, company);
+    this.companyCache.delete(pscId);
 
     if (this.prisma.isDbConnected) {
       await this.prisma.pscCompany.update({
@@ -593,6 +598,7 @@ export class PscCompanyService {
       complianceDocuments: company.complianceDocuments,
     });
     this.companies.set(pscId, company);
+    this.companyCache.delete(pscId);
 
     if (this.prisma.isDbConnected) {
       await this.prisma.pscCompany.update({
@@ -645,6 +651,7 @@ export class PscCompanyService {
       complianceDocuments: company.complianceDocuments,
     });
     this.companies.set(pscId, company);
+    this.companyCache.delete(pscId);
 
     return {
       pscId,
@@ -690,6 +697,7 @@ export class PscCompanyService {
       complianceDocuments: company.complianceDocuments,
     });
     this.companies.set(pscId, company);
+    this.companyCache.delete(pscId);
 
     await this.estateSyncService?.enqueueCompanySync(company);
 
@@ -706,45 +714,41 @@ export class PscCompanyService {
   }
 
   async checkEligibility(pscId: string): Promise<PscCompany> {
-    const company = await this.findById(pscId);
-
     const distinctEstates = new Set<string>();
     const now = new Date();
 
-    if (this.grantsPort) {
-      try {
-        const grants = await this.grantsPort.listGrantsForPsc(pscId);
-        for (const grant of grants) {
-          if (
-            grant.status === GrantStatus.ACTIVE &&
-            !grant.revokedAt &&
-            new Date(grant.expiresAt) > now
-          ) {
-            distinctEstates.add(grant.estateId);
-          }
-        }
-      } catch {
-        // Ignore remote grant fetch error during eligibility check
+    const [company, grants, contracts] = await Promise.all([
+      this.findById(pscId),
+      this.grantsPort
+        ? this.grantsPort.listGrantsForPsc(pscId).catch(() => [])
+        : Promise.resolve([]),
+      this.prisma.isDbConnected
+        ? this.prisma.pscContract
+            .findMany({
+              where: {
+                pscId,
+                contractStatus: { in: ['ACTIVE', 'PENDING_AUTHORIZATION'] },
+                endDate: { gt: now },
+              },
+              select: { estateId: true, contractStatus: true },
+            })
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    for (const grant of grants) {
+      if (
+        grant.status === GrantStatus.ACTIVE &&
+        !grant.revokedAt &&
+        new Date(grant.expiresAt) > now
+      ) {
+        distinctEstates.add(grant.estateId);
       }
     }
 
-    if (this.prisma.isDbConnected) {
-      try {
-        const contracts = await this.prisma.pscContract.findMany({
-          where: {
-            pscId,
-            contractStatus: { in: ['ACTIVE', 'PENDING_AUTHORIZATION'] },
-            endDate: { gt: now },
-          },
-          select: { estateId: true, contractStatus: true },
-        });
-        for (const c of contracts) {
-          if (c.contractStatus === 'ACTIVE') {
-            distinctEstates.add(c.estateId);
-          }
-        }
-      } catch {
-        // Fallback to existing count
+    for (const c of contracts) {
+      if (c.contractStatus === 'ACTIVE') {
+        distinctEstates.add(c.estateId);
       }
     }
 
@@ -761,6 +765,7 @@ export class PscCompanyService {
       : 'PER_ESTATE_SUPER_GUARD_ADMIN_TOOLS';
 
     this.companies.set(pscId, company);
+    this.companyCache.delete(pscId);
 
     if (this.prisma.isDbConnected) {
       await this.prisma.pscCompany.update({
@@ -790,6 +795,7 @@ export class PscCompanyService {
 
     company.isActivated = true;
     this.companies.set(pscId, company);
+    this.companyCache.delete(pscId);
 
     if (this.prisma.isDbConnected) {
       await this.prisma.pscCompany.update({
@@ -816,46 +822,49 @@ export class PscCompanyService {
 
   async findById(pscId: string): Promise<PscCompany> {
     if (this.prisma.isDbConnected) {
-      const dbCompany = await this.prisma.pscCompany.findUnique({
-        where: { id: pscId },
+      return this.companyCache.getOrLoad(pscId, async () => {
+        const dbCompany = await this.prisma.pscCompany.findUnique({
+          where: { id: pscId },
+        });
+        if (!dbCompany) {
+          throw new NotFoundException(`PSC with ID ${pscId} not found`);
+        }
+        const cacVerification = this.qoreIdService.getVerificationByPscId(pscId);
+        const meta = this.companyMeta.get(pscId);
+        const eligible = dbCompany.eligibleForMultiSite;
+        return {
+          id: dbCompany.id,
+          legalCompanyName: dbCompany.legalCompanyName,
+          tradingName: dbCompany.tradingName || undefined,
+          companyRegistrationNumber: dbCompany.companyRegistrationNumber || '',
+          nscdcLicenceNumber: dbCompany.nscdcLicenceNumber || '',
+          nscdcLicenceExpiryDate: meta?.nscdcLicenceExpiryDate,
+          nscdcVerificationStatus: meta?.nscdcVerificationStatus,
+          complianceDocuments: meta?.complianceDocuments,
+          businessEmail: dbCompany.businessEmail,
+          businessPhone: dbCompany.businessPhone,
+          country: dbCompany.country,
+          state: dbCompany.state,
+          city: dbCompany.city,
+          businessAddress: dbCompany.businessAddress,
+          companyColor: dbCompany.primaryColor || undefined,
+          logoUrl: dbCompany.logoUrl || undefined,
+          verificationStatus:
+            dbCompany.verificationStatus as PscVerificationStatus,
+          verificationProvider: dbCompany.verificationProvider || 'QoreId',
+          verificationProviderRef:
+            dbCompany.verificationProviderRef || undefined,
+          cacVerification,
+          activeEstateCount: dbCompany.activeEstateCount,
+          eligibleForMultiSite: eligible,
+          recommendedTooling: eligible
+            ? 'DEDICATED_MULTI_SITE_PRODUCT'
+            : 'PER_ESTATE_SUPER_GUARD_ADMIN_TOOLS',
+          eligibilityCheckedAt: dbCompany.eligibilityCheckedAt || undefined,
+          isActivated: dbCompany.isActivated,
+          createdAt: dbCompany.createdAt,
+        };
       });
-      if (!dbCompany) {
-        throw new NotFoundException(`PSC with ID ${pscId} not found`);
-      }
-      const cacVerification = this.qoreIdService.getVerificationByPscId(pscId);
-      const meta = this.companyMeta.get(pscId);
-      const eligible = dbCompany.eligibleForMultiSite;
-      return {
-        id: dbCompany.id,
-        legalCompanyName: dbCompany.legalCompanyName,
-        tradingName: dbCompany.tradingName || undefined,
-        companyRegistrationNumber: dbCompany.companyRegistrationNumber || '',
-        nscdcLicenceNumber: dbCompany.nscdcLicenceNumber || '',
-        nscdcLicenceExpiryDate: meta?.nscdcLicenceExpiryDate,
-        nscdcVerificationStatus: meta?.nscdcVerificationStatus,
-        complianceDocuments: meta?.complianceDocuments,
-        businessEmail: dbCompany.businessEmail,
-        businessPhone: dbCompany.businessPhone,
-        country: dbCompany.country,
-        state: dbCompany.state,
-        city: dbCompany.city,
-        businessAddress: dbCompany.businessAddress,
-        companyColor: dbCompany.primaryColor || undefined,
-        logoUrl: dbCompany.logoUrl || undefined,
-        verificationStatus:
-          dbCompany.verificationStatus as PscVerificationStatus,
-        verificationProvider: dbCompany.verificationProvider || 'QoreId',
-        verificationProviderRef: dbCompany.verificationProviderRef || undefined,
-        cacVerification,
-        activeEstateCount: dbCompany.activeEstateCount,
-        eligibleForMultiSite: eligible,
-        recommendedTooling: eligible
-          ? 'DEDICATED_MULTI_SITE_PRODUCT'
-          : 'PER_ESTATE_SUPER_GUARD_ADMIN_TOOLS',
-        eligibilityCheckedAt: dbCompany.eligibilityCheckedAt || undefined,
-        isActivated: dbCompany.isActivated,
-        createdAt: dbCompany.createdAt,
-      };
     }
 
     const company = this.companies.get(pscId);

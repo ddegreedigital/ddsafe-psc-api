@@ -76,9 +76,11 @@ export class ClientPortalService {
       return [];
     }
 
-    const { guards } = await this.workforceService.listGuards(pscId, {
-      limit: 500,
-    });
+    const guardIds = Array.from(shiftByGuardId.keys());
+    const guards =
+      typeof this.workforceService.findByIds === 'function'
+        ? await this.workforceService.findByIds(pscId, guardIds)
+        : (await this.workforceService.listGuards(pscId, { limit: 500 })).guards;
 
     return guards
       .filter((g) => shiftByGuardId.has(g.id))

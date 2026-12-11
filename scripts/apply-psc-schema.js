@@ -664,7 +664,26 @@ const STATEMENTS = [
   );`,
   `CREATE INDEX IF NOT EXISTS "PscNotification_pscId_userId_isRead_idx" ON "PscNotification"("pscId", "userId", "isRead");`,
   `CREATE INDEX IF NOT EXISTS "PscNotification_pscId_estateId_idx" ON "PscNotification"("pscId", "estateId");`,
+  `CREATE INDEX IF NOT EXISTS "PscNotification_pscId_createdAt_idx" ON "PscNotification"("pscId", "createdAt");`,
   `CREATE INDEX IF NOT EXISTS "PscNotification_createdAt_idx" ON "PscNotification"("createdAt");`,
+
+  // 10. Performance composite indexes on PSC-owned tables
+  `CREATE INDEX IF NOT EXISTS "PscGuard_pscId_createdAt_idx" ON "PscGuard"("pscId", "createdAt");`,
+  `CREATE INDEX IF NOT EXISTS "PscGuard_pscId_employmentStatus_idx" ON "PscGuard"("pscId", "employmentStatus");`,
+  `CREATE INDEX IF NOT EXISTS "PscContract_estateId_createdAt_idx" ON "PscContract"("estateId", "createdAt");`,
+  `CREATE INDEX IF NOT EXISTS "PscContract_pscId_contractStatus_endDate_idx" ON "PscContract"("pscId", "contractStatus", "endDate");`,
+  `CREATE INDEX IF NOT EXISTS "PscSite_pscId_createdAt_idx" ON "PscSite"("pscId", "createdAt");`,
+  `CREATE INDEX IF NOT EXISTS "PscEstateGrant_pscId_createdAt_idx" ON "PscEstateGrant"("pscId", "createdAt");`,
+  `CREATE INDEX IF NOT EXISTS "PscEstateGrant_estateId_createdAt_idx" ON "PscEstateGrant"("estateId", "createdAt");`,
+  `CREATE INDEX IF NOT EXISTS "PscRosterShift_pscId_estateId_shiftStartTime_idx" ON "PscRosterShift"("pscId", "estateId", "shiftStartTime");`,
+  `CREATE INDEX IF NOT EXISTS "PscRosterShift_pscId_shiftStatus_shiftStartTime_idx" ON "PscRosterShift"("pscId", "shiftStatus", "shiftStartTime");`,
+  `CREATE INDEX IF NOT EXISTS "PscIncidentDispatch_pscId_status_createdAt_idx" ON "PscIncidentDispatch"("pscId", "status", "createdAt");`,
+  `CREATE INDEX IF NOT EXISTS "PscIncidentDispatch_pscId_estateId_createdAt_idx" ON "PscIncidentDispatch"("pscId", "estateId", "createdAt");`,
+  `CREATE INDEX IF NOT EXISTS "PscAudit_pscId_createdAt_idx" ON "PscAudit"("pscId", "createdAt");`,
+  `CREATE INDEX IF NOT EXISTS "PscReport_estateId_generatedAt_idx" ON "PscReport"("estateId", "generatedAt");`,
+  `CREATE INDEX IF NOT EXISTS "PscReport_pscId_generatedAt_idx" ON "PscReport"("pscId", "generatedAt");`,
+  `CREATE INDEX IF NOT EXISTS "PscInvoice_pscId_createdAt_idx" ON "PscInvoice"("pscId", "createdAt");`,
+  `CREATE INDEX IF NOT EXISTS "PscInspectorFeedback_pscId_visitDate_idx" ON "PscInspectorFeedback"("pscId", "visitDate");`,
 ];
 
 async function main() {
