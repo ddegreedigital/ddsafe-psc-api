@@ -46,6 +46,11 @@ const PSC_STATIC_SUBRESOURCES = new Set([
   'sla-breaches',
   'ndpa',
   'ndpa-access-log',
+  'access-requests',
+  'access-grants',
+  'site-details',
+  'sos',
+  'integration',
 ]);
 
 @Injectable()

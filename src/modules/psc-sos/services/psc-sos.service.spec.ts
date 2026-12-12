@@ -1,5 +1,12 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
+import { BadRequestException, ForbiddenException, Module } from '@nestjs/common';
+import { ConfigModule, ConfigService } from '@nestjs/config';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { APP_GUARD } from '@nestjs/core';
+import { JwtAuthGuard } from '../../../common/guards/jwt-auth.guard';
+import { RolesGuard } from '../../../common/guards/roles.guard';
+import { PscCompanyModule } from '../../psc-company/psc-company.module';
+import { PscSosController } from '../controllers/psc-sos.controller';
 import { CurrentUserPayload } from '../../../common/decorators/current-user.decorator';
 import { UserRole } from '../../../common/enums/role.enum';
 import { GrantScope } from '../../../common/enums/scope.enum';
@@ -375,4 +382,120 @@ describe('PscSosService - Access Requests, Scope Filtering & SOS Backup Inbox', 
       audits.some((a) => a.resource === '/api/v1/psc/sos/inbox'),
     ).toBe(true);
   });
+
+  it('returns empty SOS inbox for VERIFIED but unactivated PSC companies while still blocking SUSPENDED/REJECTED', async () => {
+    const onboardingPsc = await pscCompanyService.register({
+      legalCompanyName: 'Bobo Security Services Ltd',
+      tradingName: 'Bobo',
+      companyRegistrationNumber: 'RC-7788991',
+      nscdcLicenceNumber: 'NSCDC/2026/888',
+      businessEmail: 'ops@bobo.ng',
+      businessPhone: '+2348091112233',
+      country: 'Nigeria',
+      state: 'Lagos',
+      city: 'Lekki',
+      businessAddress: '10 Admiralty Road, Lekki',
+      adminFullName: 'Bobo Admin',
+      adminJobTitle: 'Managing Director',
+      adminEmail: 'bobo.admin@bobo.ng',
+      adminPhone: '+2348091112234',
+      adminPassword: 'StrongPassword#2026',
+      termsAccepted: true,
+      privacyPolicyAccepted: true,
+    });
+
+    const adminUser = onboardingPsc.adminUser as { id: string; email: string };
+    const boboPayload: CurrentUserPayload = {
+      id: adminUser.id,
+      email: adminUser.email,
+      principalType: 'PSC_USER',
+      pscId: onboardingPsc.id,
+      roles: [UserRole.PSC_SUPER_ADMIN],
+    };
+
+    expect(onboardingPsc.isActivated).toBe(false);
+    const inbox = await pscSosService.listInbox(boboPayload);
+    expect(inbox).toEqual([]);
+
+    await pscCompanyService.setVerificationStatus(
+      onboardingPsc.id,
+      PscVerificationStatus.SUSPENDED,
+    );
+    await expect(pscSosService.listInbox(boboPayload)).rejects.toThrow(
+      ForbiddenException,
+    );
+  });
+
+  it('routes GET /api/v1/psc/access-grants to PscSosController before /psc/:id through JwtAuthGuard', async () => {
+    @Module({
+      controllers: [PscSosController],
+      providers: [{ provide: PscSosService, useValue: pscSosService }],
+    })
+    class TestSosRouteModule {}
+
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({
+          isGlobal: true,
+          ignoreEnvFile: true,
+          load: [
+            () => ({
+              NODE_ENV: 'test',
+              AUTH_LOCAL_FALLBACK_ENABLED: 'true',
+              ESTATE_SYNC_ENABLED: 'false',
+              JWT_SECRET: 'test-only-ephemeral-secret-not-for-staging-or-prod',
+            }),
+          ],
+        }),
+        TestSosRouteModule,
+        PscCompanyModule,
+      ],
+      providers: [
+        { provide: AuthService, useValue: authService },
+        {
+          provide: IdentityClientService,
+          useValue: new IdentityClientService(
+            new ConfigService({
+              NODE_ENV: 'test',
+              AUTH_LOCAL_FALLBACK_ENABLED: 'true',
+              JWT_SECRET: 'test-only-ephemeral-secret-not-for-staging-or-prod',
+            }),
+          ),
+        },
+        RolesGuard,
+        { provide: APP_GUARD, useClass: JwtAuthGuard },
+        { provide: APP_GUARD, useClass: RolesGuard },
+      ],
+    })
+      .overrideProvider(PscCompanyService)
+      .useValue(pscCompanyService)
+      .compile();
+
+    const app = moduleRef.createNestApplication();
+    app.setGlobalPrefix('api/v1');
+    await app.init();
+
+    try {
+      const localIdentity = moduleRef.get(IdentityClientService);
+      const token = localIdentity.signLocalToken({
+        sub: 'user-psc-admin-001',
+        email: 'admin@secureforce.ng',
+        aud: 'psc',
+        ptype: 'PSC_USER',
+        pscId,
+        role: UserRole.PSC_SUPER_ADMIN,
+        roles: [UserRole.PSC_SUPER_ADMIN],
+        type: 'access',
+      });
+
+      const res = await request(app.getHttpServer())
+        .get(`/api/v1/psc/access-grants?pscId=${pscId}`)
+        .set('Authorization', `Bearer ${token}`);
+
+      expect(res.status).toBe(200);
+      expect(Array.isArray(res.body.data)).toBe(true);
+    } finally {
+      await app.close();
+    }
+  }, 20000);
 });
