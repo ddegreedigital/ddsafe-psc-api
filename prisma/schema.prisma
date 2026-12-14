@@ -494,6 +494,7 @@ enum PscRole {
   HR_MANAGER
   FINANCE_MANAGER
   ESTATE_ADMIN
+  GUARD
 }
 
 enum PscCandidateStage {
@@ -2230,6 +2231,7 @@ model PscUser {
   jobTitle              String
   role                  PscRole     @default(PSC_SUPER_ADMIN)
   estateId              String?
+  guardId               String?
   assignedSiteIds       Json?       @default("[]")
   department            String?
   passwordChangedAt     DateTime?
@@ -2242,6 +2244,7 @@ model PscUser {
   psc                   PscCompany  @relation(fields: [pscId], references: [id], onDelete: Cascade)
   @@index([pscId])
   @@index([pscId, role])
+  @@index([pscId, guardId])
 }
 
 model PscPlatformAdmin {

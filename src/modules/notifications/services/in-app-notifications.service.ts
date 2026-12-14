@@ -6,7 +6,10 @@ import {
 } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import * as crypto from 'crypto';
-import { CurrentUserPayload } from '../../../common/decorators/current-user.decorator';
+import {
+  CurrentUserPayload,
+  isScopedGuard,
+} from '../../../common/decorators/current-user.decorator';
 import { UserRole } from '../../../common/enums/role.enum';
 import { PrismaService } from '../../../common/prisma/prisma.service';
 import { QueryNotificationsDto } from '../dto/notification.dto';
@@ -96,6 +99,9 @@ export class InAppNotificationsService {
     if (this.isEstateAdminUser(user)) {
       return Boolean(user.estateId && record.estateId === user.estateId);
     }
+    if (isScopedGuard(user)) {
+      return false;
+    }
     return record.estateId == null;
   }
 
@@ -109,6 +115,13 @@ export class InAppNotificationsService {
             ? [{ userId: null, estateId: user.estateId }]
             : []),
         ],
+      };
+    }
+
+    if (isScopedGuard(user)) {
+      return {
+        pscId: user.pscId,
+        userId: user.id,
       };
     }
 

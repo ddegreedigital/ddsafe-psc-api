@@ -21,13 +21,16 @@ const STATEMENTS = [
   `ALTER TYPE "PscRole" ADD VALUE IF NOT EXISTS 'HR_MANAGER';`,
   `ALTER TYPE "PscRole" ADD VALUE IF NOT EXISTS 'FINANCE_MANAGER';`,
   `ALTER TYPE "PscRole" ADD VALUE IF NOT EXISTS 'ESTATE_ADMIN';`,
+  `ALTER TYPE "PscRole" ADD VALUE IF NOT EXISTS 'GUARD';`,
 
   // 3. Extend PscUser & PscGuard (additive nullable/defaulted columns only)
   `ALTER TABLE "PscUser" ADD COLUMN IF NOT EXISTS "estateId" TEXT;`,
+  `ALTER TABLE "PscUser" ADD COLUMN IF NOT EXISTS "guardId" TEXT;`,
   `ALTER TABLE "PscUser" ADD COLUMN IF NOT EXISTS "assignedSiteIds" JSONB DEFAULT '[]';`,
   `ALTER TABLE "PscUser" ADD COLUMN IF NOT EXISTS "department" TEXT;`,
   `ALTER TABLE "PscUser" ADD COLUMN IF NOT EXISTS "passwordChangedAt" TIMESTAMP(3);`,
   `CREATE INDEX IF NOT EXISTS "PscUser_pscId_role_idx" ON "PscUser"("pscId", "role");`,
+  `CREATE INDEX IF NOT EXISTS "PscUser_pscId_guardId_idx" ON "PscUser"("pscId", "guardId");`,
 
   `ALTER TABLE "PscGuard" ADD COLUMN IF NOT EXISTS "basicSalary" DECIMAL(65,30) DEFAULT 0;`,
   `ALTER TABLE "PscGuard" ADD COLUMN IF NOT EXISTS "housingAllowance" DECIMAL(65,30) DEFAULT 0;`,

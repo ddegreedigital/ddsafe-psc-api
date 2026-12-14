@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   GoneException,
   Optional,
@@ -15,6 +16,8 @@ import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@ne
 import {
   CurrentUser,
   CurrentUserPayload,
+  isScopedGuard,
+  requireOwnGuardId,
 } from '../../../common/decorators/current-user.decorator';
 import { RequireAuth } from '../../../common/decorators/public.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
@@ -73,6 +76,15 @@ export class IncidentsController {
     @Query('pscId') pscId: string | undefined,
     @Body() dto: ReportIncidentDto,
   ) {
+    if (isScopedGuard(user)) {
+      const ownGuardId = requireOwnGuardId(user);
+      if (dto.reportedByGuardId && dto.reportedByGuardId !== ownGuardId) {
+        throw new ForbiddenException(
+          'Access denied: guards may only report incidents under their own guardId',
+        );
+      }
+      dto.reportedByGuardId = ownGuardId;
+    }
     const incident = await this.incidentsService.reportIncident(
       this.resolvePscId(user, pscId),
       dto,
@@ -127,6 +139,7 @@ export class IncidentsController {
     UserRole.PSC_ADMIN,
     UserRole.SUPREME_GUARD,
     UserRole.SUPER_GUARD,
+    UserRole.GUARD,
   )
   @ApiOperation({
     summary: 'List Incidents & SOS Events',
@@ -140,10 +153,14 @@ export class IncidentsController {
     @Query('estateId') estateId?: string,
     @Query('isSos') isSos?: boolean,
   ) {
+    const guardScopeId = isScopedGuard(user)
+      ? requireOwnGuardId(user)
+      : undefined;
     const list = await this.incidentsService.listIncidents(
       this.resolvePscId(user, pscId),
       estateId,
       isSos,
+      guardScopeId,
     );
     return new ApiResponseDto(list, 'Incidents fetched successfully');
   }

@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -12,6 +13,8 @@ import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagg
 import {
   CurrentUser,
   CurrentUserPayload,
+  isScopedGuard,
+  requireOwnGuardId,
 } from '../../../common/decorators/current-user.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import { UserRole } from '../../../common/enums/role.enum';
@@ -150,6 +153,7 @@ export class WorkforceController {
     UserRole.PSC_ADMIN,
     UserRole.HR_MANAGER,
     UserRole.SUPREME_GUARD,
+    UserRole.GUARD,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -162,9 +166,19 @@ export class WorkforceController {
     @Query('status') status?: string,
     @Query('search') search?: string,
   ) {
+    let scopedGuardId = guardId;
+    if (isScopedGuard(user)) {
+      const ownGuardId = requireOwnGuardId(user);
+      if (guardId && guardId !== ownGuardId) {
+        throw new ForbiddenException(
+          'Access denied: guards may only view their own training records',
+        );
+      }
+      scopedGuardId = ownGuardId;
+    }
     const records = await this.workforceService.listAllTrainings(
       user?.pscId || pscId,
-      { guardId, status, search },
+      { guardId: scopedGuardId, status, search },
     );
     return new ApiResponseDto(
       records,
@@ -330,6 +344,7 @@ export class WorkforceController {
     UserRole.HR_MANAGER,
     UserRole.FINANCE_MANAGER,
     UserRole.INSPECTOR,
+    UserRole.GUARD,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -338,10 +353,21 @@ export class WorkforceController {
       'Retrieves complete guard profile including licence, guarantor, trainings, equipment, deployment history, scorecards, and payroll.',
   })
   async getGuard(
+    @CurrentUser() user: CurrentUserPayload,
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Param('id') guardId: string,
   ) {
-    const guard = await this.workforceService.findById(pscId, guardId);
+    const resolvedPscId =
+      user?.principalType === 'PSC_USER' && user.pscId ? user.pscId : pscId;
+    if (isScopedGuard(user)) {
+      const ownGuardId = requireOwnGuardId(user);
+      if (guardId !== ownGuardId) {
+        throw new ForbiddenException(
+          'Access denied: guards may only view their own profile',
+        );
+      }
+    }
+    const guard = await this.workforceService.findById(resolvedPscId, guardId);
     return new ApiResponseDto(guard, 'Guard profile fetched');
   }
 

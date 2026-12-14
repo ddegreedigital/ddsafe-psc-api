@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -11,6 +12,8 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   CurrentUser,
   CurrentUserPayload,
+  isScopedGuard,
+  requireOwnGuardId,
 } from '../../../common/decorators/current-user.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
@@ -36,14 +39,27 @@ export class OvertimeController {
     UserRole.FINANCE_MANAGER,
     UserRole.PSC_BILLING_ADMIN,
     UserRole.SUPREME_GUARD,
+    UserRole.GUARD,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({ summary: 'List guard overtime entries' })
   async listOvertime(
+    @CurrentUser() user: CurrentUserPayload,
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Query() query: QueryOvertimeDto,
   ) {
-    const items = await this.overtimeService.listOvertime(pscId, query);
+    const resolvedPscId =
+      user?.principalType === 'PSC_USER' && user.pscId ? user.pscId : pscId;
+    if (isScopedGuard(user)) {
+      const ownGuardId = requireOwnGuardId(user);
+      if (query.guardId && query.guardId !== ownGuardId) {
+        throw new ForbiddenException(
+          'Access denied: guards may only view their own overtime entries',
+        );
+      }
+      query.guardId = ownGuardId;
+    }
+    const items = await this.overtimeService.listOvertime(resolvedPscId, query);
     return new ApiResponseDto(items, 'Overtime entries fetched successfully');
   }
 
@@ -59,10 +75,22 @@ export class OvertimeController {
   )
   @ApiOperation({ summary: 'Submit guard overtime log/claim' })
   async createOvertime(
+    @CurrentUser() user: CurrentUserPayload,
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Body() dto: CreateOvertimeRequestDto,
   ) {
-    const item = await this.overtimeService.createOvertime(pscId, dto);
+    const resolvedPscId =
+      user?.principalType === 'PSC_USER' && user.pscId ? user.pscId : pscId;
+    if (isScopedGuard(user)) {
+      const ownGuardId = requireOwnGuardId(user);
+      if (dto.guardId && dto.guardId !== ownGuardId) {
+        throw new ForbiddenException(
+          'Access denied: guards may only submit overtime claims for themselves',
+        );
+      }
+      dto.guardId = ownGuardId;
+    }
+    const item = await this.overtimeService.createOvertime(resolvedPscId, dto);
     return new ApiResponseDto(item, 'Overtime claim logged successfully');
   }
 

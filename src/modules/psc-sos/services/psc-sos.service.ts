@@ -373,7 +373,13 @@ export class PscSosService {
     status?: PscSosInboxStatus,
     bearerToken?: string,
   ): Promise<PscSosInboxItem[]> {
-    await this.verifyInboxReadAccess(user);
+    const company = await this.verifyInboxReadAccess(user, true);
+    if (
+      company.verificationStatus !== PscVerificationStatus.VERIFIED ||
+      !company.isActivated
+    ) {
+      return [];
+    }
 
     if (this.estateApiClient.isRemoteSyncEnabled && bearerToken) {
       const remoteResponse = await this.estateApiClient.fetchSosInboxAsUser(
@@ -556,11 +562,15 @@ export class PscSosService {
     return this.applyScopeRedaction(item, grant);
   }
 
-  private async verifyInboxReadAccess(user: CurrentUserPayload): Promise<void> {
-    await this.verifyPscSosUserAccess(
+  private async verifyInboxReadAccess(
+    user: CurrentUserPayload,
+    allowUnactivatedRead = false,
+  ) {
+    return this.verifyPscSosUserAccess(
       user,
       [UserRole.SUPREME_GUARD, UserRole.PSC_SUPER_ADMIN, UserRole.PSC_ADMIN],
       'Access denied: Active PSC Supreme Guard, Super-Admin, or Admin membership is required',
+      allowUnactivatedRead,
     );
   }
 
@@ -578,7 +588,8 @@ export class PscSosService {
     user: CurrentUserPayload,
     allowedRoles: UserRole[],
     roleDenialMessage: string,
-  ): Promise<void> {
+    allowUnactivatedRead = false,
+  ) {
     if (
       user.principalType !== 'PSC_USER' ||
       !user.pscId ||
@@ -591,9 +602,20 @@ export class PscSosService {
       this.pscCompanyService.findById(user.pscId),
       this.authService.findById(user.id),
     ]);
+
     if (
-      company.verificationStatus !== PscVerificationStatus.VERIFIED ||
-      !company.isActivated
+      company.verificationStatus === PscVerificationStatus.SUSPENDED ||
+      company.verificationStatus === PscVerificationStatus.REJECTED
+    ) {
+      throw new ForbiddenException(
+        'Access denied: PSC company is suspended or not active',
+      );
+    }
+
+    if (
+      !allowUnactivatedRead &&
+      (company.verificationStatus !== PscVerificationStatus.VERIFIED ||
+        !company.isActivated)
     ) {
       throw new ForbiddenException(
         'Access denied: PSC company is suspended or not active',
@@ -605,6 +627,8 @@ export class PscSosService {
         'Access denied: PSC membership is suspended, revoked, or lacks required SOS role',
       );
     }
+
+    return company;
   }
 
   private async filterItemByGrant(

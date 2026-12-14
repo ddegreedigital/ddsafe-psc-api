@@ -1,8 +1,20 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  ForbiddenException,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import {
   CurrentUser,
   CurrentUserPayload,
+  isScopedGuard,
+  requireOwnGuardId,
 } from '../../../common/decorators/current-user.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import { RequireScope } from '../../../common/decorators/scope.decorator';
@@ -27,6 +39,28 @@ import { ApiResponseDto } from '../../../common/dto/api-response.dto';
 @Controller('roster')
 export class RosterController {
   constructor(private readonly rosterService: RosterService) {}
+
+  private resolvePscId(user?: CurrentUserPayload, queryPscId?: string): string {
+    if (user?.principalType === 'PSC_USER' && user.pscId) {
+      return user.pscId;
+    }
+    return queryPscId || 'psc-secureforce-001';
+  }
+
+  private async assertGuardOwnsShift(
+    user: CurrentUserPayload | undefined,
+    pscId: string,
+    assignmentId: string,
+  ): Promise<void> {
+    if (!isScopedGuard(user)) return;
+    const ownGuardId = requireOwnGuardId(user);
+    const assignment = await this.rosterService.findById(pscId, assignmentId);
+    if (assignment.guardId !== ownGuardId) {
+      throw new ForbiddenException(
+        'Access denied: guards may only access or update their own shifts',
+      );
+    }
+  }
 
   @Post('shifts')
   @Roles(
@@ -135,10 +169,21 @@ export class RosterController {
     description: 'Retrieves scheduled shift assignments filtered by estate, guard, or date range.',
   })
   async listAssignments(
+    @CurrentUser() user: CurrentUserPayload,
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Query() query: QueryRosterDto,
   ) {
-    const assignments = await this.rosterService.listAssignments(pscId, query);
+    const resolvedPscId = this.resolvePscId(user, pscId);
+    if (isScopedGuard(user)) {
+      const ownGuardId = requireOwnGuardId(user);
+      if (query.guardId && query.guardId !== ownGuardId) {
+        throw new ForbiddenException(
+          'Access denied: guards may only view their own shifts',
+        );
+      }
+      query.guardId = ownGuardId;
+    }
+    const assignments = await this.rosterService.listAssignments(resolvedPscId, query);
     return new ApiResponseDto(assignments, 'Shift assignments fetched successfully');
   }
 
@@ -154,10 +199,13 @@ export class RosterController {
   )
   @ApiOperation({ summary: 'Get Shift Assignment Details' })
   async getAssignment(
+    @CurrentUser() user: CurrentUserPayload,
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Param('id') assignmentId: string,
   ) {
-    const assignment = await this.rosterService.findById(pscId, assignmentId);
+    const resolvedPscId = this.resolvePscId(user, pscId);
+    await this.assertGuardOwnsShift(user, resolvedPscId, assignmentId);
+    const assignment = await this.rosterService.findById(resolvedPscId, assignmentId);
     return new ApiResponseDto(assignment, 'Shift assignment details fetched');
   }
 
@@ -180,8 +228,10 @@ export class RosterController {
     @Param('id') assignmentId: string,
     @Body() dto: ShiftCheckInDto,
   ) {
+    const resolvedPscId = this.resolvePscId(user, pscId);
+    await this.assertGuardOwnsShift(user, resolvedPscId, assignmentId);
     const assignment = await this.rosterService.checkInShift(
-      pscId,
+      resolvedPscId,
       assignmentId,
       dto,
       user?.email,
@@ -208,8 +258,10 @@ export class RosterController {
     @Param('id') assignmentId: string,
     @Body() dto: RecordPatrolScanDto,
   ) {
+    const resolvedPscId = this.resolvePscId(user, pscId);
+    await this.assertGuardOwnsShift(user, resolvedPscId, assignmentId);
     const assignment = await this.rosterService.recordPatrolScan(
-      pscId,
+      resolvedPscId,
       assignmentId,
       dto,
       user?.email,
@@ -236,8 +288,10 @@ export class RosterController {
     @Param('id') assignmentId: string,
     @Body() dto: ShiftCheckOutDto,
   ) {
+    const resolvedPscId = this.resolvePscId(user, pscId);
+    await this.assertGuardOwnsShift(user, resolvedPscId, assignmentId);
     const assignment = await this.rosterService.checkOutShift(
-      pscId,
+      resolvedPscId,
       assignmentId,
       dto,
       user?.email,
@@ -247,6 +301,7 @@ export class RosterController {
 
   @Post('shifts/:id/flag-no-show')
   @Roles(
+    UserRole.GUARD,
     UserRole.SUPER_GUARD,
     UserRole.SUPREME_GUARD,
     UserRole.PSC_ADMIN,
@@ -263,8 +318,10 @@ export class RosterController {
     @Param('id') assignmentId: string,
     @Body() dto: FlagNoShowDto,
   ) {
+    const resolvedPscId = this.resolvePscId(user, pscId);
+    await this.assertGuardOwnsShift(user, resolvedPscId, assignmentId);
     const assignment = await this.rosterService.flagNoShow(
-      pscId,
+      resolvedPscId,
       assignmentId,
       dto,
       user?.email,

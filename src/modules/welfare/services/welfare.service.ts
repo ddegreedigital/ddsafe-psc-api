@@ -434,7 +434,7 @@ export class WelfareService {
 
   async listComplaints(
     pscId: string,
-    filters?: { category?: string; status?: string },
+    filters?: { category?: string; status?: string; guardId?: string },
   ) {
     const merged = new Map<string, WelfareComplaintRecord>();
     if (this.prisma?.isDbConnected) {
@@ -442,6 +442,7 @@ export class WelfareService {
         const where: Record<string, any> = { pscId };
         if (filters?.category) where.category = filters.category;
         if (filters?.status) where.status = filters.status;
+        if (filters?.guardId) where.guardId = filters.guardId;
         const rows = await this.prisma.pscWelfareComplaint.findMany({
           where,
           orderBy: { createdAt: 'desc' },
@@ -460,6 +461,7 @@ export class WelfareService {
       if (c.pscId !== pscId || merged.has(c.id)) continue;
       if (filters?.category && c.category !== filters.category) continue;
       if (filters?.status && c.status !== filters.status) continue;
+      if (filters?.guardId && c.guardId !== filters.guardId) continue;
       merged.set(c.id, c);
     }
 
