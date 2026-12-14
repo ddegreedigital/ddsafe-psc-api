@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -13,6 +14,8 @@ import type { Response } from 'express';
 import {
   CurrentUser,
   CurrentUserPayload,
+  isScopedGuard,
+  requireOwnGuardId,
 } from '../../../common/decorators/current-user.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
@@ -39,14 +42,18 @@ export class PayrollController {
     UserRole.FINANCE_MANAGER,
     UserRole.PSC_BILLING_ADMIN,
     UserRole.HR_MANAGER,
+    UserRole.GUARD,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({ summary: 'List payroll runs by year and status' })
   async listRuns(
+    @CurrentUser() user: CurrentUserPayload,
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Query() query: QueryPayrollRunsDto,
   ) {
-    const runs = await this.payrollService.listRuns(pscId, query);
+    const resolvedPscId =
+      user?.principalType === 'PSC_USER' && user.pscId ? user.pscId : pscId;
+    const runs = await this.payrollService.listRuns(resolvedPscId, query);
     return new ApiResponseDto(runs, 'Payroll runs fetched successfully');
   }
 
@@ -188,14 +195,25 @@ export class PayrollController {
     UserRole.FINANCE_MANAGER,
     UserRole.PSC_BILLING_ADMIN,
     UserRole.HR_MANAGER,
+    UserRole.GUARD,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({ summary: 'List all payslips in a payroll run' })
   async listRunPayslips(
+    @CurrentUser() user: CurrentUserPayload,
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Param('id') id: string,
   ) {
-    const slips = await this.payrollService.getPayslipsForRun(pscId, id);
+    const resolvedPscId =
+      user?.principalType === 'PSC_USER' && user.pscId ? user.pscId : pscId;
+    const slips = await this.payrollService.getPayslipsForRun(resolvedPscId, id);
+    if (isScopedGuard(user)) {
+      const ownGuardId = requireOwnGuardId(user);
+      return new ApiResponseDto(
+        slips.filter((s) => s.guardId === ownGuardId),
+        'Payslips fetched successfully',
+      );
+    }
     return new ApiResponseDto(slips, 'Payslips fetched successfully');
   }
 
@@ -211,10 +229,24 @@ export class PayrollController {
   )
   @ApiOperation({ summary: 'Get itemised guard payslip breakdown' })
   async getPayslip(
+    @CurrentUser() user: CurrentUserPayload,
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Param('payslipId') payslipId: string,
   ) {
-    const slip = await this.payrollService.getPayslipById(pscId, payslipId);
+    const resolvedPscId =
+      user?.principalType === 'PSC_USER' && user.pscId ? user.pscId : pscId;
+    const slip = await this.payrollService.getPayslipById(
+      resolvedPscId,
+      payslipId,
+    );
+    if (isScopedGuard(user)) {
+      const ownGuardId = requireOwnGuardId(user);
+      if (slip.guardId !== ownGuardId) {
+        throw new ForbiddenException(
+          'Access denied: guards may only view their own payslips',
+        );
+      }
+    }
     return new ApiResponseDto(slip, 'Payslip fetched successfully');
   }
 

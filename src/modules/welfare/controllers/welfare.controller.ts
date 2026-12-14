@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -8,6 +9,12 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import {
+  CurrentUser,
+  CurrentUserPayload,
+  isScopedGuard,
+  requireOwnGuardId,
+} from '../../../common/decorators/current-user.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
 import { UserRole } from '../../../common/enums/role.enum';
@@ -128,13 +135,20 @@ export class WelfareController {
   @ApiQuery({ name: 'status', required: false })
   @ApiOperation({ summary: 'List guard welfare complaints and grievances' })
   async listComplaints(
+    @CurrentUser() user: CurrentUserPayload,
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Query('category') category?: string,
     @Query('status') status?: string,
   ) {
-    const items = await this.welfareService.listComplaints(pscId, {
+    const resolvedPscId =
+      user?.principalType === 'PSC_USER' && user.pscId ? user.pscId : pscId;
+    const guardScopeId = isScopedGuard(user)
+      ? requireOwnGuardId(user)
+      : undefined;
+    const items = await this.welfareService.listComplaints(resolvedPscId, {
       category,
       status,
+      guardId: guardScopeId,
     });
     return new ApiResponseDto(items, 'Welfare complaints fetched successfully');
   }
@@ -151,10 +165,22 @@ export class WelfareController {
   )
   @ApiOperation({ summary: 'Submit guard welfare complaint (supports anonymous whistleblowing)' })
   async createComplaint(
+    @CurrentUser() user: CurrentUserPayload,
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Body() dto: CreateWelfareComplaintDto,
   ) {
-    const item = await this.welfareService.createComplaint(pscId, dto);
+    const resolvedPscId =
+      user?.principalType === 'PSC_USER' && user.pscId ? user.pscId : pscId;
+    if (isScopedGuard(user) && !dto.isAnonymous) {
+      const ownGuardId = requireOwnGuardId(user);
+      if (dto.guardId && dto.guardId !== ownGuardId) {
+        throw new ForbiddenException(
+          'Access denied: guards may only submit complaints under their own guardId',
+        );
+      }
+      dto.guardId = ownGuardId;
+    }
+    const item = await this.welfareService.createComplaint(resolvedPscId, dto);
     return new ApiResponseDto(item, 'Welfare complaint submitted successfully');
   }
 

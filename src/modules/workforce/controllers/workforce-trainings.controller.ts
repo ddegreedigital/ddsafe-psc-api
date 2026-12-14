@@ -1,8 +1,10 @@
-import { Controller, Get, Query } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, Query } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import {
   CurrentUser,
   CurrentUserPayload,
+  isScopedGuard,
+  requireOwnGuardId,
 } from '../../../common/decorators/current-user.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
@@ -21,6 +23,7 @@ export class WorkforceTrainingsController {
     UserRole.PSC_ADMIN,
     UserRole.HR_MANAGER,
     UserRole.SUPREME_GUARD,
+    UserRole.GUARD,
     UserRole.D_DEGREE_INTERNAL_ADMIN,
   )
   @ApiOperation({
@@ -36,9 +39,19 @@ export class WorkforceTrainingsController {
     @Query('status') status?: string,
     @Query('search') search?: string,
   ) {
+    let scopedGuardId = guardId;
+    if (isScopedGuard(user)) {
+      const ownGuardId = requireOwnGuardId(user);
+      if (guardId && guardId !== ownGuardId) {
+        throw new ForbiddenException(
+          'Access denied: guards may only view their own training records',
+        );
+      }
+      scopedGuardId = ownGuardId;
+    }
     const records = await this.workforceService.listAllTrainings(
       user?.pscId || pscId,
-      { guardId, status, search },
+      { guardId: scopedGuardId, status, search },
     );
     return new ApiResponseDto(
       records,

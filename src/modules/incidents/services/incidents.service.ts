@@ -335,12 +335,19 @@ export class IncidentsService {
     pscId: string,
     estateId?: string,
     isSos?: boolean,
+    guardId?: string,
   ): Promise<Incident[]> {
     if (this.prisma?.isDbConnected) {
       try {
         const where: any = { pscId };
         if (estateId) where.estateId = estateId;
         if (isSos !== undefined) where.isSos = isSos;
+        if (guardId) {
+          where.OR = [
+            { reportedByGuardId: guardId },
+            { dispatchedBackupGuardId: guardId },
+          ];
+        }
         const dbList = await this.prisma.pscIncidentDispatch.findMany({
           where,
           orderBy: { createdAt: 'desc' },
@@ -360,6 +367,13 @@ export class IncidentsService {
     }
     if (isSos !== undefined) {
       list = list.filter((i) => i.isSos === isSos);
+    }
+    if (guardId) {
+      list = list.filter(
+        (i) =>
+          i.reportedByGuardId === guardId ||
+          i.dispatchedBackupGuardId === guardId,
+      );
     }
 
     return list.sort(

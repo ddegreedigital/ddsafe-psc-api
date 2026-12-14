@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Param,
   Patch,
@@ -11,6 +12,8 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import {
   CurrentUser,
   CurrentUserPayload,
+  isScopedGuard,
+  requireOwnGuardId,
 } from '../../../common/decorators/current-user.decorator';
 import { Roles } from '../../../common/decorators/roles.decorator';
 import { ApiResponseDto } from '../../../common/dto/api-response.dto';
@@ -40,10 +43,22 @@ export class LeavesController {
   )
   @ApiOperation({ summary: 'List guard leave requests with filters' })
   async listLeaves(
+    @CurrentUser() user: CurrentUserPayload,
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Query() query: QueryLeaveDto,
   ) {
-    const items = await this.leavesService.listLeaves(pscId, query);
+    const resolvedPscId =
+      user?.principalType === 'PSC_USER' && user.pscId ? user.pscId : pscId;
+    if (isScopedGuard(user)) {
+      const ownGuardId = requireOwnGuardId(user);
+      if (query.guardId && query.guardId !== ownGuardId) {
+        throw new ForbiddenException(
+          'Access denied: guards may only view their own leave requests',
+        );
+      }
+      query.guardId = ownGuardId;
+    }
+    const items = await this.leavesService.listLeaves(resolvedPscId, query);
     return new ApiResponseDto(items, 'Leave requests fetched successfully');
   }
 
@@ -88,10 +103,22 @@ export class LeavesController {
       'Submit guard leave request (auto-detects overlapping roster shifts)',
   })
   async createLeave(
+    @CurrentUser() user: CurrentUserPayload,
     @Query('pscId') pscId: string = 'psc-secureforce-001',
     @Body() dto: CreateLeaveRequestDto,
   ) {
-    const result = await this.leavesService.createLeaveRequest(pscId, dto);
+    const resolvedPscId =
+      user?.principalType === 'PSC_USER' && user.pscId ? user.pscId : pscId;
+    if (isScopedGuard(user)) {
+      const ownGuardId = requireOwnGuardId(user);
+      if (dto.guardId && dto.guardId !== ownGuardId) {
+        throw new ForbiddenException(
+          'Access denied: guards may only submit leave requests for themselves',
+        );
+      }
+      dto.guardId = ownGuardId;
+    }
+    const result = await this.leavesService.createLeaveRequest(resolvedPscId, dto);
     return new ApiResponseDto(result, 'Leave request submitted successfully');
   }
 

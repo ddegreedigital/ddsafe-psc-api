@@ -55,6 +55,7 @@ export interface PscUserRecord {
   jobTitle: string;
   role: UserRole;
   estateId?: string;
+  guardId?: string;
   assignedSiteIds?: string[];
   department?: string;
   passwordChangedAt?: Date;
@@ -428,6 +429,7 @@ export class AuthService {
         ptype: isEstateAdminRole ? 'ESTATE_ADMIN' : 'PSC_USER',
         pscId: localPscUser.pscId,
         ...(localPscUser.estateId ? { estateId: localPscUser.estateId } : {}),
+        ...(localPscUser.guardId ? { guardId: localPscUser.guardId } : {}),
         role: localPscUser.role,
         roles: [localPscUser.role],
         type: 'access',
@@ -444,6 +446,7 @@ export class AuthService {
         ptype: isEstateAdminRole ? 'ESTATE_ADMIN' : 'PSC_USER',
         pscId: localPscUser.pscId,
         ...(localPscUser.estateId ? { estateId: localPscUser.estateId } : {}),
+        ...(localPscUser.guardId ? { guardId: localPscUser.guardId } : {}),
         role: localPscUser.role,
         roles: [localPscUser.role],
         type: 'refresh',
@@ -1218,7 +1221,7 @@ export class AuthService {
       !(ALLOWED_PSC_USER_ROLES as readonly string[]).includes(dto.role)
     ) {
       throw new BadRequestException(
-        'role must be one of PSC_SUPER_ADMIN, SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN, INSPECTOR, HR_MANAGER, FINANCE_MANAGER, ESTATE_ADMIN',
+        'role must be one of PSC_SUPER_ADMIN, SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN, INSPECTOR, HR_MANAGER, FINANCE_MANAGER, ESTATE_ADMIN, GUARD',
       );
     }
 
@@ -1226,6 +1229,26 @@ export class AuthService {
       throw new BadRequestException(
         'estateId is required when inviting a user with role ESTATE_ADMIN',
       );
+    }
+
+    const normalizedGuardId = dto.guardId?.trim() || undefined;
+    if (dto.role === UserRole.GUARD) {
+      if (!normalizedGuardId) {
+        throw new BadRequestException(
+          'guardId is required when inviting a user with role GUARD',
+        );
+      }
+      if (this.prisma.isDbConnected) {
+        const guard = await this.prisma.pscGuard.findFirst({
+          where: { id: normalizedGuardId, pscId },
+          select: { id: true },
+        });
+        if (!guard) {
+          throw new NotFoundException(
+            `Guard ${normalizedGuardId} not found in this PSC tenant`,
+          );
+        }
+      }
     }
 
     const email = dto.email.trim().toLowerCase();
@@ -1246,6 +1269,7 @@ export class AuthService {
       jobTitle: dto.jobTitle,
       role: dto.role,
       estateId: dto.estateId?.trim() || undefined,
+      guardId: normalizedGuardId,
       assignedSiteIds: dto.assignedSiteIds || [],
       department: dto.department?.trim() || undefined,
       isActive: true,
@@ -1269,6 +1293,7 @@ export class AuthService {
             jobTitle: record.jobTitle,
             role: dto.role as any,
             estateId: record.estateId ?? null,
+            guardId: record.guardId ?? null,
             assignedSiteIds: (record.assignedSiteIds ?? []) as any,
             department: record.department ?? null,
             isActive: true,
@@ -1447,6 +1472,7 @@ export class AuthService {
             ? { assignedSiteIds: dto.assignedSiteIds as any }
             : {}),
           ...(dto.estateId !== undefined ? { estateId: dto.estateId } : {}),
+          ...(dto.guardId !== undefined ? { guardId: dto.guardId?.trim() || null } : {}),
           ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
         },
       });
@@ -1468,6 +1494,7 @@ export class AuthService {
         ? { assignedSiteIds: dto.assignedSiteIds }
         : {}),
       ...(dto.estateId !== undefined ? { estateId: dto.estateId } : {}),
+      ...(dto.guardId !== undefined ? { guardId: dto.guardId?.trim() || undefined } : {}),
       ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
       updatedAt: new Date(),
     };
@@ -1673,6 +1700,7 @@ export class AuthService {
           email: pscUser.email,
           principalType: 'PSC_USER',
           pscId: pscUser.pscId,
+          ...(pscUser.guardId ? { guardId: pscUser.guardId } : {}),
           roles: [pscUser.role],
         },
         passwordChangedAt: pscUser.passwordChangedAt ?? null,
@@ -1905,6 +1933,7 @@ export class AuthService {
     jobTitle: string;
     role: string;
     estateId?: string | null;
+    guardId?: string | null;
     assignedSiteIds?: unknown;
     department?: string | null;
     passwordChangedAt?: Date | null;
@@ -1925,6 +1954,7 @@ export class AuthService {
       jobTitle: row.jobTitle,
       role: row.role as UserRole,
       estateId: row.estateId || undefined,
+      guardId: row.guardId || undefined,
       assignedSiteIds: Array.isArray(row.assignedSiteIds)
         ? (row.assignedSiteIds as string[])
         : undefined,

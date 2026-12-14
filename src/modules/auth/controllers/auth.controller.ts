@@ -197,7 +197,7 @@ export class AuthController {
   @Post('users')
   @ApiOperation({
     summary:
-      'Invite a PSC team member (SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN, INSPECTOR, HR_MANAGER, FINANCE_MANAGER, ESTATE_ADMIN)',
+      'Invite a PSC team member (SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN, INSPECTOR, HR_MANAGER, FINANCE_MANAGER, ESTATE_ADMIN, GUARD)',
   })
   async inviteUser(
     @CurrentUser() user: CurrentUserPayload,

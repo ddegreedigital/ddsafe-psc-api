@@ -22,6 +22,7 @@ export const ALLOWED_PSC_USER_ROLES = [
   UserRole.HR_MANAGER,
   UserRole.FINANCE_MANAGER,
   UserRole.ESTATE_ADMIN,
+  UserRole.GUARD,
 ] as const;
 
 export type AllowedPscUserRole = (typeof ALLOWED_PSC_USER_ROLES)[number];
@@ -125,7 +126,7 @@ export class InvitePscUserDto {
   })
   @IsIn(ALLOWED_PSC_USER_ROLES, {
     message:
-      'role must be one of PSC_SUPER_ADMIN, SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN, INSPECTOR, HR_MANAGER, FINANCE_MANAGER, ESTATE_ADMIN',
+      'role must be one of PSC_SUPER_ADMIN, SUPREME_GUARD, PSC_ADMIN, PSC_BILLING_ADMIN, INSPECTOR, HR_MANAGER, FINANCE_MANAGER, ESTATE_ADMIN, GUARD',
   })
   role: AllowedPscUserRole;
 
@@ -136,6 +137,14 @@ export class InvitePscUserDto {
   @IsOptional()
   @IsString()
   estateId?: string;
+
+  @ApiPropertyOptional({
+    example: 'guard-001',
+    description: 'Required when inviting a standalone GUARD portal user',
+  })
+  @IsOptional()
+  @IsString()
+  guardId?: string;
 
   @ApiPropertyOptional({
     type: [String],
@@ -237,6 +246,14 @@ export class UpdatePscUserDto {
   @IsOptional()
   @IsString()
   estateId?: string;
+
+  @ApiPropertyOptional({
+    example: 'guard-001',
+    description: 'Linked guard profile ID for standalone GUARD portal users',
+  })
+  @IsOptional()
+  @IsString()
+  guardId?: string;
 
   @ApiPropertyOptional({ example: false })
   @IsOptional()
